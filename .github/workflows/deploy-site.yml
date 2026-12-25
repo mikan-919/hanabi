@@ -47,8 +47,8 @@ jobs:
         run: |
           node --input-type=module - << 'EOF'
           import assert from "node:assert/strict";
-          import workerMod from "./site/dist/worker.mjs";
-          const worker = workerMod.default;
+          import worker from "./site/dist/worker.mjs";
+          assert.equal(typeof worker.fetch, "function");
 
           const homeRes = await worker.fetch(new Request("http://localhost/"), {});
           assert.equal(homeRes.status, 200);
