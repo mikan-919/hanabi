@@ -4,6 +4,15 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// @hanabi-bundle-strip-start
+import {
+  installHanabiServerCaps,
+  runWithHanabiRequestContext,
+  setHanabiDefaultAppDir,
+} from "./server_caps.mjs";
+// @hanabi-bundle-strip-end
+
+installHanabiServerCaps();
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -11,6 +20,7 @@ const MIME_TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -24,6 +34,44 @@ const MIME_TYPES = {
 export function guessMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPES[ext] || "application/octet-stream";
+}
+
+export function buildNodeOutHeaders(rawHeaders) {
+  const outHeaders = {};
+  const keyByLower = new Map();
+  let contentType = "";
+
+  if (Array.isArray(rawHeaders)) {
+    for (const h of rawHeaders) {
+      if (!h || !h.name) continue;
+      const rawName = String(h.name);
+      const lower = rawName.toLowerCase();
+      const value = String(h.value ?? "");
+      if (lower === "content-type") contentType = value;
+
+      const canonical = lower === "set-cookie" ? "set-cookie" : keyByLower.get(lower) || rawName;
+      keyByLower.set(lower, canonical);
+
+      if (Object.prototype.hasOwnProperty.call(outHeaders, canonical)) {
+        const prev = outHeaders[canonical];
+        if (Array.isArray(prev)) {
+          prev.push(value);
+        } else {
+          outHeaders[canonical] = [prev, value];
+        }
+      } else if (lower === "set-cookie") {
+        outHeaders[canonical] = [value];
+      } else {
+        outHeaders[canonical] = value;
+      }
+    }
+  }
+
+  return {
+    outHeaders,
+    contentType,
+    hasContentLength: keyByLower.has("content-length"),
+  };
 }
 
 export function tryServeStaticFile(publicDir, urlPathname, res) {
@@ -64,7 +112,7 @@ export function readRequestBody(req) {
   });
 }
 
-export function createNodeRequestListener(getHandler, publicDir) {
+export function createNodeRequestListener(getHandler, publicDir, appDir = null) {
   return async (req, res) => {
     try {
       const host = req.headers.host || "127.0.0.1";
@@ -85,7 +133,7 @@ export function createNodeRequestListener(getHandler, publicDir) {
       const headers = [];
       for (const [k, v] of Object.entries(req.headers)) {
         if (Array.isArray(v)) {
-          headers.push({ name: k, value: v.join(", ") });
+          headers.push({ name: k, value: k.toLowerCase() === "cookie" ? v.join("; ") : v.join(", ") });
         } else if (typeof v === "string") {
           headers.push({ name: k, value: v });
         }
@@ -93,21 +141,20 @@ export function createNodeRequestListener(getHandler, publicDir) {
 
       const method = req.method || "GET";
       const body = method === "GET" || method === "HEAD" ? "" : await readRequestBody(req);
-      const rawRes = await handler({
-        method,
-        url: parsed.href,
-        headers,
-        body,
-      });
+      const rawRes = await runWithHanabiRequestContext(
+        { target: "node", env: process.env, appDir },
+        () =>
+          handler({
+            method,
+            url: parsed.href,
+            headers,
+            body,
+          })
+      );
 
-      const outHeaders = {};
-      if (Array.isArray(rawRes.headers)) {
-        for (const h of rawRes.headers) {
-          if (h && h.name) outHeaders[h.name] = h.value ?? "";
-        }
-      }
+      const { outHeaders, hasContentLength } = buildNodeOutHeaders(rawRes.headers);
       const outBody = Buffer.from(String(rawRes.body ?? ""), "utf8");
-      if (!("content-length" in outHeaders) && !("Content-Length" in outHeaders)) {
+      if (!hasContentLength) {
         outHeaders["content-length"] = outBody.byteLength;
       }
       res.writeHead(Number(rawRes.status) || 200, outHeaders);
@@ -129,11 +176,12 @@ export function createNodeRequestListener(getHandler, publicDir) {
   };
 }
 
-export function startNodeServer({ handler, port = 3000, host = "0.0.0.0", publicDir = null } = {}) {
-  const resolvedPublic =
-    publicDir ||
-    path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
-  const server = http.createServer(createNodeRequestListener(() => handler, resolvedPublic));
+export function startNodeServer({ handler, port = 3000, host = "0.0.0.0", publicDir = null, appDir = null } = {}) {
+  const bundleDir = path.dirname(fileURLToPath(import.meta.url));
+  const resolvedPublic = publicDir || path.join(bundleDir, "public");
+  const resolvedAppDir = appDir || path.resolve(bundleDir, "..");
+  setHanabiDefaultAppDir(resolvedAppDir);
+  const server = http.createServer(createNodeRequestListener(() => handler, resolvedPublic, resolvedAppDir));
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => {

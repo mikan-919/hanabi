@@ -1,4 +1,4 @@
-// Launchpad fullstack server written 100% in Hibana using `hanabi`.
+// Launchpad fullstack server written 100% in Hibana using `hanabi v0.2.0`.
 
 use std -> *
 use hanabi::jsx -> *
@@ -31,27 +31,27 @@ pub fn handle_launchpad(req: Request) -> Response with TaskRepo {
             match route {
                 LaunchpadRoute::Home -> {
                     let tasks = TaskRepo::list_all()
-                    let css = 'body{margin:0;font-family:system-ui,sans-serif;background:#07080d;color:#f8fafc;padding:2.5rem;} .card{max-width:680px;margin:0 auto;background:#101422;border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:1.75rem;} .badge{color:#ff9e3d;font-size:0.85rem;font-weight:600;} ul{padding-left:1.25rem;} li{margin:0.4rem 0;}'
+                    let css = 'body{margin:0;font-family:Georgia,serif;background:#f6f4ef;color:#151514;padding:2.5rem;} .card{max-width:680px;margin:0 auto;background:#efeae0;border:1px solid #151514;border-radius:2px;padding:1.75rem;} .badge{color:#c43c29;font-family:monospace;font-size:0.82rem;font-weight:700;} ul{padding-left:1.25rem;} li{margin:0.4rem 0;}'
                     Response::document(
                         200,
                         DocumentMeta {
                             lang: 'en',
-                            title: 'Launchpad · hanabi example',
+                            title: 'Launchpad · hanabi v0.2.0 example',
                             description: 'Zero-dependency fullstack task launchpad in Hibana',
                             head_extra: [],
                             scripts: ['/assets/client.mjs'],
                             inline_css: css,
                         },
                         <main class='card'>
-                        <span class='badge'>{txt('hanabi v0.1.0 · Launchpad Example')}</span>
-                        <h1>{txt('Refinement-Proved Mission Queue')}</h1>
-                        <ul id='ssr-tasks'>
-                            {tasks.map({ t ->
-                                <li data_priority={t.priority}>{txt(`${t.title} (P{t.priority})`)}</li>
-                            }).frag()}
-                        </ul>
-                        <div id='island-launchpad'></div>
-                    </main>,
+                            <span class='badge'>{txt('hanabi v0.2.0 · Launchpad Example')}</span>
+                            <h1>{txt('Refinement-Proved Mission Queue')}</h1>
+                            <ul id='ssr-tasks'>
+                                {tasks.map({ t ->
+                                    <li data_priority={t.priority}>{txt(`${t.title} (P{t.priority})`)}</li>
+                                }).frag()}
+                            </ul>
+                            <div id='island-launchpad'></div>
+                        </main>,
                     )
                 },
                 LaunchpadRoute::ListTasks -> {

@@ -1,9 +1,9 @@
 {
   "name": "hanabi-framework",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Zero-dependency fullstack web framework with hygienic JSX, refinement-proved RPC, colorless async, and stateful HMR — written 100% in Hibana",
+  "description": "Zero-dependency fullstack web + MCP framework (Cloudflare D1 / node:sqlite, WebCrypto signed cookies, OAuth OutboundHttp, Agent Markdown & Streamable HTTP MCP) — written 100% in Hibana",
   "scripts": {
     "build:cli": "hibana build.hb",
     "check": "./dist/hanabi check .",
