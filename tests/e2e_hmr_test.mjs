@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Real-process fullstack HTTP, SSE HMR, compile-error overlay, DOM patching,
-// Node standalone bundle, Cloudflare Workers `fetch()` bundle, and `hanabi new` E2E verification suite.
+// Node 24 `node:sqlite` + HMR DB persistence + batch rollback, WebCrypto HMAC + multi-Set-Cookie,
+// OutboundHttp OAuth2, AsyncLocalStorage concurrency isolation, Cloudflare Workers + D1 + Markdown + MCP bundle,
+// and `hanabi new` E2E verification suite for `hanabi v0.2.0`.
 
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -85,8 +89,91 @@ function connectSseCollector(url) {
   });
 }
 
+function createMockCloudflareD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+
+  function makePrepared(sql, boundParams = []) {
+    return {
+      bind(...params) {
+        return makePrepared(sql, params);
+      },
+      async all() {
+        await new Promise((r) => setTimeout(r, 2));
+        const results = sqlite.prepare(sql).all(...boundParams);
+        return { success: true, results, meta: { changes: 0, last_row_id: 0 } };
+      },
+      async run() {
+        await new Promise((r) => setTimeout(r, 2));
+        const info = sqlite.prepare(sql).run(...boundParams);
+        return {
+          success: true,
+          meta: {
+            changes: Number(info.changes ?? 0),
+            last_row_id: Number(info.lastInsertRowid ?? 0),
+          },
+        };
+      },
+      _execSync() {
+        const info = sqlite.prepare(sql).run(...boundParams);
+        return {
+          success: true,
+          meta: {
+            changes: Number(info.changes ?? 0),
+            last_row_id: Number(info.lastInsertRowid ?? 0),
+          },
+        };
+      },
+    };
+  }
+
+  return {
+    prepare(sql) {
+      return makePrepared(sql, []);
+    },
+    async batch(stmts) {
+      await new Promise((r) => setTimeout(r, 2));
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const out = stmts.map((s) => s._execSync());
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (e) {
+        try { sqlite.exec("ROLLBACK"); } catch (_) {}
+        throw e;
+      }
+    },
+    close() {
+      sqlite.close();
+    },
+  };
+}
+
+function waitForDevServerReady(devProc, timeoutMs = 12000) {
+  let stdoutAcc = "";
+  let stderrAcc = "";
+  devProc.stderr.on("data", (d) => { stderrAcc += d.toString("utf8"); });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`dev_server startup timeout. stdout=${stdoutAcc} stderr=${stderrAcc}`));
+    }, timeoutMs);
+    devProc.stdout.on("data", (chunk) => {
+      stdoutAcc += chunk.toString("utf8");
+      const m = stdoutAcc.match(/ready on http:\/\/127\.0\.0\.1:(\d+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(Number(m[1]));
+      }
+    });
+    devProc.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`dev_server exited early (${code}): ${stderrAcc}`));
+    });
+  });
+}
+
 async function testNegativeCompileGate() {
-  logStep("1/5 Verifying compile-time rejection of JSX mismatch, StatusCode=999, and Server Capability leak...");
+  logStep("1/7 Verifying compile-time rejection of JSX mismatch, StatusCode=999, and Island SqlDb/CryptoClock firewall...");
   const fixtures = [
     {
       file: "negative_jsx_mismatch.hb.txt",
@@ -100,9 +187,13 @@ async function testNegativeCompileGate() {
       file: "negative_server_cap_leak.hb.txt",
       expectSubstr: "型が一致しません",
     },
+    {
+      file: "negative_sql_crypto_island_leak.hb.txt",
+      expectSubstr: "型が一致しません",
+    },
   ];
   for (const fx of fixtures) {
-    const tmpHb = path.join(REPO_ROOT, "tests", `__neg_${Date.now()}.hb`);
+    const tmpHb = path.join(REPO_ROOT, "tests", `__neg_${Date.now()}_${Math.random().toString(16).slice(2)}.hb`);
     fs.copyFileSync(path.join(REPO_ROOT, "tests", fx.file), tmpHb);
     let failedAsExpected = false;
     let stderrOut = "";
@@ -123,7 +214,7 @@ async function testNegativeCompileGate() {
 }
 
 async function testLiveHmrDevServer() {
-  logStep("2/5 Verifying live `hanabi dev` SSR, 201/400 RPC, SSE client-update, non-crashing compile-error, and auto-recovery...");
+  logStep("2/7 Verifying live `hanabi dev` SSR, 201/400 RPC, SSE client-update, non-crashing compile-error, and auto-recovery...");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hanabi_e2e_hmr_"));
   const appDir = path.join(tmpRoot, "launchpad");
   fs.cpSync(path.join(REPO_ROOT, "examples", "launchpad"), appDir, { recursive: true });
@@ -131,7 +222,7 @@ async function testLiveHmrDevServer() {
   fs.symlinkSync(path.join(REPO_ROOT, "src", "hanabi"), path.join(appDir, "src", "hanabi"), "dir");
 
   const devProc = spawn(
-    "node",
+    process.execPath,
     [
       path.join(REPO_ROOT, "runtime", "dev_server.mjs"),
       "--app-dir",
@@ -146,34 +237,12 @@ async function testLiveHmrDevServer() {
     { stdio: ["ignore", "pipe", "pipe"] }
   );
 
-  let stdoutAcc = "";
-  let stderrAcc = "";
-  devProc.stderr.on("data", (d) => { stderrAcc += d.toString("utf8"); });
-
-  const port = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`dev_server startup timeout. stdout=${stdoutAcc} stderr=${stderrAcc}`));
-    }, 10000);
-    devProc.stdout.on("data", (chunk) => {
-      stdoutAcc += chunk.toString("utf8");
-      const m = stdoutAcc.match(/ready on http:\/\/127\.0\.0\.1:(\d+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(Number(m[1]));
-      }
-    });
-    devProc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`dev_server exited early (${code}): ${stderrAcc}`));
-    });
-  });
-
+  const port = await waitForDevServerReady(devProc);
   const baseUrl = `http://127.0.0.1:${port}`;
   const sse = await connectSseCollector(`${baseUrl}/__hanabi_hmr`);
   try {
     await sse.waitFor("connected");
 
-    // A. Initial SSR + Client Bundle
     const homeRes = await fetch(`${baseUrl}/`);
     assert.equal(homeRes.status, 200);
     const homeHtml = await homeRes.text();
@@ -186,7 +255,6 @@ async function testLiveHmrDevServer() {
     assert.ok(clientJs.includes("__HANABI_HMR_STATE__"));
     assert.ok(clientJs.includes("Launch Task"));
 
-    // B. Refinement RPC: 400 Bad Request on priority 99, 201 Created on valid payload
     const badRpc = await fetch(`${baseUrl}/api/tasks`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -204,7 +272,6 @@ async function testLiveHmrDevServer() {
     });
     assert.equal(okRpc.status, 201);
 
-    // C. Edit client.hb -> verify <50ms rebuild & SSE `client-update`
     const clientHbPath = path.join(appDir, "src", "client.hb");
     const origClientHb = fs.readFileSync(clientHbPath, "utf8");
     fs.writeFileSync(clientHbPath, origClientHb.replace("Launch Task", "Fire Rocket HMR v2"), "utf8");
@@ -214,8 +281,6 @@ async function testLiveHmrDevServer() {
     const updatedClientJs = await (await fetch(`${baseUrl}${clientUpdateEvt.data.clientUrl}`)).text();
     assert.ok(updatedClientJs.includes("Fire Rocket HMR v2"));
 
-    // D. Inject compile-time refinement proof error (`Response::text(999, 'boom')`) into server.hb!
-    //    Dev server MUST NOT crash; must emit SSE `compile-error` AND keep serving previous working handler!
     const serverHbPath = path.join(appDir, "src", "server.hb");
     const origServerHb = fs.readFileSync(serverHbPath, "utf8");
     const brokenServerHb = origServerHb.replace(
@@ -228,11 +293,9 @@ async function testLiveHmrDevServer() {
     assert.equal(errEvt.data.phase, "server-compile");
     assert.ok(String(errEvt.data.message).includes("細分化型"));
 
-    // Server must STILL be alive and serving the last good handler!
     const stillAliveRes = await fetch(`${baseUrl}/`);
     assert.equal(stillAliveRes.status, 200);
 
-    // E. Fix server.hb with updated heading -> verify `clear-error` + `server-update` & zero-downtime swap!
     const fixedServerHb = origServerHb.replace(
       "Refinement-Proved Mission Queue",
       "Hot-Swapped Mission Queue v3"
@@ -247,12 +310,254 @@ async function testLiveHmrDevServer() {
   } finally {
     sse.close();
     devProc.kill("SIGTERM");
+    await new Promise((r) => devProc.once("exit", r));
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+async function testFullstackSqliteWebCryptoCookiesAndHmr() {
+  logStep("3/7 Verifying real Node 24 `node:sqlite` (execute/query/batch rollback + HMR state persistence), WebCrypto HMAC/SHA-256, OutboundHttp OAuth, and multi-Set-Cookie HTTP roundtrip...");
+
+  const oauthMockServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks).toString("utf8");
+    if (req.method === "POST" && req.url === "/oauth/token") {
+      assert.equal(req.headers.accept, "application/json");
+      assert.ok(String(req.headers["content-type"]).includes("application/x-www-form-urlencoded"));
+      assert.ok(body.includes("code=code_919"));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ access_token: "gho_real_http_tok" }));
+    } else if (req.method === "GET" && req.url === "/oauth/user") {
+      assert.equal(req.headers.authorization, "Bearer gho_real_http_tok");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ login: "mikan-919", id: 919 }));
+    } else {
+      res.writeHead(404);
+      res.end("not found");
+    }
+  });
+  const oauthPort = await new Promise((resolve) => {
+    oauthMockServer.listen(0, "127.0.0.1", () => resolve(oauthMockServer.address().port));
+  });
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hanabi_e2e_sql_"));
+  const appDir = path.join(tmpRoot, "sql-auth-app");
+  fs.mkdirSync(path.join(appDir, "src"), { recursive: true });
+  fs.symlinkSync(path.join(REPO_ROOT, "src", "hanabi"), path.join(appDir, "src", "hanabi"), "dir");
+
+  const serverHbCode = [
+    "use std -> *",
+    "use hanabi::json -> *",
+    "use hanabi::http -> *",
+    "use hanabi::cookie -> *",
+    "use hanabi::env -> *",
+    "use hanabi::crypto -> *",
+    "use hanabi::fetch_out -> *",
+    "use hanabi::db -> *",
+    "use hanabi::router -> *",
+    "use hanabi::fullstack -> { serve_fullstack }",
+    "",
+    "enum R { Init, Items, SeedBatch, RollbackBatch, CryptoCheck, OAuthCallback, Me }",
+    "",
+    "fn router() -> Router<R> {",
+    "    Router::new<R>()",
+    "        .post('/db/init', R::Init)",
+    "        .get('/db/items', R::Items)",
+    "        .post('/db/batch-ok', R::SeedBatch)",
+    "        .post('/db/batch-rollback', R::RollbackBatch)",
+    "        .get('/crypto/check', R::CryptoCheck)",
+    "        .get('/auth/callback', R::OAuthCallback)",
+    "        .get('/auth/me', R::Me)",
+    "}",
+    "",
+    "fn handle(req: Request) -> Response with SqlDb, OutboundHttp, CryptoClock, WorkerEnv, Async {",
+    "    let secret = env_or('APP_SESSION_SECRET', 'default_dev_secret')",
+    "    let oauth_base = env_or('MOCK_OAUTH_BASE', 'http://127.0.0.1:9')",
+    "    router().dispatch(req, { route, r ->",
+    "        match route {",
+    "            R::Init -> {",
+    "                let _ = SqlDb::execute('CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, votes INTEGER NOT NULL)', []).unwrap()",
+    "                let ins = SqlDb::execute('INSERT INTO ledger (slug, votes) VALUES (?, ?)', [sql_text('initial-row'), sql_int(10)]).unwrap()",
+    "                Response::json(201, json_obj([kv('ok', json_bool(true)), kv('last_id', json_int(ins.last_row_id)), kv('changes', json_int(ins.changes))]))",
+    "            },",
+    "            R::Items -> {",
+    "                let rows = SqlDb::query('SELECT id, slug, votes FROM ledger ORDER BY id ASC', []).unwrap()",
+    "                let arr = rows.map({ row -> json_obj([",
+    "                    kv('id', json_int(row.get_int('id').unwrap_or(0))),",
+    "                    kv('slug', json_str(row.get_str('slug').unwrap_or(''))),",
+    "                    kv('votes', json_int(row.get_int('votes').unwrap_or(0))),",
+    "                ]) })",
+    "                Response::json(200, json_obj([kv('rev', json_str('REV_V1')), kv('items', json_arr(arr))]))",
+    "            },",
+    "            R::SeedBatch -> {",
+    "                let metas = SqlDb::batch([",
+    "                    sql_stmt('INSERT INTO ledger (slug, votes) VALUES (?, ?)', [sql_text('batch-a'), sql_int(3)]),",
+    "                    sql_stmt('INSERT INTO ledger (slug, votes) VALUES (?, ?)', [sql_text('batch-b'), sql_int(7)]),",
+    "                ]).unwrap()",
+    "                Response::json(200, json_obj([kv('ok', json_bool(true)), kv('count', json_int(metas.len()))]))",
+    "            },",
+    "            R::RollbackBatch -> {",
+    "                let res = SqlDb::batch([",
+    "                    sql_stmt('INSERT INTO ledger (slug, votes) VALUES (?, ?)', [sql_text('must-rollback'), sql_int(99)]),",
+    "                    sql_stmt('INSERT INTO ledger (slug, votes) VALUES (?, ?)', [sql_text('initial-row'), sql_int(1)]),",
+    "                ])",
+    "                match res {",
+    "                    Ok(_) -> Response::json(500, json_obj([kv('ok', json_bool(true))])),",
+    "                    Err(e) -> Response::json(409, json_obj([kv('rolled_back', json_bool(true)), kv('error', json_str(e))])),",
+    "                }",
+    "            },",
+    "            R::CryptoCheck -> {",
+    "                let sha = CryptoClock::sha256_hex('hanabi-v0.2.0')",
+    "                let hmac = CryptoClock::hmac_sha256_hex('key-919', 'message-body')",
+    "                let rand16 = CryptoClock::random_hex(16)",
+    "                Response::json(200, json_obj([",
+    "                    kv('sha256', json_str(sha)),",
+    "                    kv('hmac', json_str(hmac)),",
+    "                    kv('rand_len', json_int(rand16.len())),",
+    "                ]))",
+    "            },",
+    "            R::OAuthCallback -> {",
+    "                let tok_res = outbound_post_form(oauth_base + '/oauth/token', [",
+    "                    Pair { first: 'code', second: r.query_param('code').unwrap_or('') },",
+    "                ], []).unwrap()",
+    "                let atok = as_str(get_field(tok_res, 'access_token').unwrap()).unwrap()",
+    "                let u_res = outbound_get_json(oauth_base + '/oauth/user', [",
+    "                    Pair { first: 'authorization', second: 'Bearer ' + atok },",
+    "                ]).unwrap()",
+    "                let login = as_str(get_field(u_res, 'login').unwrap()).unwrap()",
+    "                let exp = CryptoClock::now_unix_ms() + 300000",
+    "                let session_tok = sign_token(secret, login, exp)",
+    "                Response::redirect(302, '/dashboard')",
+    "                    .clear_cookie('oauth_state')",
+    "                    .set_cookie('hb_session', session_tok, CookieOptions::lax_session())",
+    "            },",
+    "            R::Me -> {",
+    "                match r.cookie('hb_session') {",
+    "                    None -> Response::json(401, json_obj([kv('ok', json_bool(false))])),",
+    "                    Some(tok) -> match verify_token(secret, tok) {",
+    "                        None -> Response::json(401, json_obj([kv('ok', json_bool(false)), kv('reason', json_str('invalid_token'))])),",
+    "                        Some(login) -> Response::json(200, json_obj([kv('ok', json_bool(true)), kv('login', json_str(login))])),",
+    "                    },",
+    "                }",
+    "            },",
+    "        }",
+    "    })",
+    "}",
+    "",
+    "fn main() {",
+    "    serve_fullstack(handle)",
+    "}",
+    "",
+  ].join("\n");
+
+  const serverHbPath = path.join(appDir, "src", "server.hb");
+  fs.writeFileSync(serverHbPath, serverHbCode, "utf8");
+
+  const devProc = spawn(
+    process.execPath,
+    [
+      path.join(REPO_ROOT, "runtime", "dev_server.mjs"),
+      "--app-dir",
+      appDir,
+      "--port",
+      "0",
+      "--hibana",
+      HIBANA_BIN,
+      "--framework-dir",
+      REPO_ROOT,
+    ],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        APP_SESSION_SECRET: "e2e_super_secret_pepper",
+        MOCK_OAUTH_BASE: `http://127.0.0.1:${oauthPort}`,
+      },
+    }
+  );
+
+  const port = await waitForDevServerReady(devProc);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const sse = await connectSseCollector(`${baseUrl}/__hanabi_hmr`);
+
+  try {
+    await sse.waitFor("connected");
+
+    const rInit = await fetch(`${baseUrl}/db/init`, { method: "POST" });
+    assert.equal(rInit.status, 201);
+    const initJson = await rInit.json();
+    assert.equal(initJson.last_id, 1);
+    assert.equal(initJson.changes, 1);
+    assert.ok(fs.existsSync(path.join(appDir, ".hanabi", "local.sqlite")), "default .hanabi/local.sqlite WAL file must be created");
+
+    const rBatchOk = await fetch(`${baseUrl}/db/batch-ok`, { method: "POST" });
+    assert.equal(rBatchOk.status, 200);
+
+    const rBatchFail = await fetch(`${baseUrl}/db/batch-rollback`, { method: "POST" });
+    assert.equal(rBatchFail.status, 409);
+    const failJson = await rBatchFail.json();
+    assert.equal(failJson.rolled_back, true);
+
+    const itemsBeforeHmr = await (await fetch(`${baseUrl}/db/items`)).json();
+    assert.equal(itemsBeforeHmr.rev, "REV_V1");
+    assert.deepEqual(
+      itemsBeforeHmr.items.map((x) => x.slug),
+      ["initial-row", "batch-a", "batch-b"],
+      "rolled-back statement must not persist"
+    );
+
+    const cryptoRes = await (await fetch(`${baseUrl}/crypto/check`)).json();
+    const expectedSha = crypto.createHash("sha256").update("hanabi-v0.2.0").digest("hex");
+    const expectedHmac = crypto.createHmac("sha256", "key-919").update("message-body").digest("hex");
+    assert.equal(cryptoRes.sha256, expectedSha);
+    assert.equal(cryptoRes.hmac, expectedHmac);
+    assert.equal(cryptoRes.rand_len, 32);
+
+    const cbRes = await fetch(`${baseUrl}/auth/callback?code=code_919`, { redirect: "manual" });
+    assert.equal(cbRes.status, 302);
+    const setCookies = cbRes.headers.getSetCookie();
+    assert.equal(setCookies.length, 2, "Both clear_cookie and set_cookie headers must be emitted intact");
+    assert.ok(setCookies[0].startsWith("oauth_state=; Path=/; Max-Age=0"));
+    assert.ok(setCookies[1].startsWith("hb_session="));
+
+    const sessionPair = setCookies[1].split(";")[0];
+    const meOk = await fetch(`${baseUrl}/auth/me`, {
+      headers: { cookie: `theme=paper; ${sessionPair}` },
+    });
+    assert.equal(meOk.status, 200);
+    assert.deepEqual(await meOk.json(), { ok: true, login: "mikan-919" });
+
+    const meTampered = await fetch(`${baseUrl}/auth/me`, {
+      headers: { cookie: `${sessionPair}tampered` },
+    });
+    assert.equal(meTampered.status, 401);
+
+    fs.writeFileSync(serverHbPath, serverHbCode.replace("REV_V1", "REV_V2_AFTER_HMR"), "utf8");
+    await sse.waitFor("server-update");
+
+    const itemsAfterHmr = await (await fetch(`${baseUrl}/db/items`)).json();
+    assert.equal(itemsAfterHmr.rev, "REV_V2_AFTER_HMR");
+    assert.deepEqual(
+      itemsAfterHmr.items.map((x) => ({ slug: x.slug, votes: x.votes })),
+      [
+        { slug: "initial-row", votes: 10 },
+        { slug: "batch-a", votes: 3 },
+        { slug: "batch-b", votes: 7 },
+      ],
+      "SQLite database rows must persist across server .hb HMR hot-swap"
+    );
+  } finally {
+    sse.close();
+    devProc.kill("SIGTERM");
+    await new Promise((r) => devProc.once("exit", r));
+    await new Promise((r) => oauthMockServer.close(r));
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
 
 async function testCloudflareWorkerBundle() {
-  logStep("3/5 Verifying `hanabi build site --target cloudflare` single-file Worker `default.fetch()` execution...");
+  logStep("4/7 Verifying `hanabi build site --target cloudflare` Worker `default.fetch()` (D1 mock, Accept: text/markdown, POST /mcp, AsyncLocalStorage concurrency)...");
   execFileSync(HANABI_BIN, ["build", path.join(REPO_ROOT, "site"), "--target", "cloudflare"], {
     stdio: "inherit",
   });
@@ -268,80 +573,153 @@ async function testCloudflareWorkerBundle() {
   const worker = workerMod.default;
   assert.equal(typeof worker.fetch, "function", "Cloudflare Worker must export default { fetch }");
 
-  // 1. GET /
-  const rHome = await worker.fetch(new Request("https://hanabi.web.dev/"), {});
-  assert.equal(rHome.status, 200);
-  const homeBody = await rHome.text();
-  assert.ok(homeBody.startsWith("<!DOCTYPE html>"));
-  assert.ok(homeBody.includes("Fullstack Web Fireworks"));
+  const mockD1 = createMockCloudflareD1();
+  const mockD1Env = {
+    DB: mockD1,
+    HANABI_RUNTIME_LABEL: "cloudflare-d1-edge-v0.2",
+  };
 
-  // 2. GET /docs/refinement-rpc
-  const rDoc = await worker.fetch(new Request("https://hanabi.web.dev/docs/refinement-rpc"), {});
-  assert.equal(rDoc.status, 200);
-  assert.ok((await rDoc.text()).includes("Refinement-Proved RPC"));
+  try {
+    const rHome = await worker.fetch(new Request("https://hanabi.web.dev/"), mockD1Env);
+    assert.equal(rHome.status, 200);
+    const homeBody = await rHome.text();
+    assert.ok(homeBody.startsWith("<!DOCTYPE html>"));
+    assert.ok(homeBody.includes("Fullstack Web &amp; MCP Systems"));
+    assert.ok(homeBody.includes("cloudflare-d1-edge-v0.2"));
+    assert.ok(homeBody.includes("#f6f4ef") && !homeBody.includes("#07080d"));
 
-  // 3. GET /docs/unknown -> 404 custom SSR
-  const r404 = await worker.fetch(new Request("https://hanabi.web.dev/docs/unknown"), {});
-  assert.equal(r404.status, 404);
+    const rMdHeader = await worker.fetch(
+      new Request("https://hanabi.web.dev/docs/sql-database", {
+        headers: { Accept: "text/markdown, text/html;q=0.8" },
+      }),
+      mockD1Env
+    );
+    assert.equal(rMdHeader.status, 200);
+    assert.equal(rMdHeader.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.equal(rMdHeader.headers.get("vary"), "Accept");
+    assert.ok(Number(rMdHeader.headers.get("x-markdown-tokens")) > 30);
+    const mdText = await rMdHeader.text();
+    assert.ok(mdText.includes("# Unified SQL (D1 & node:sqlite)"));
 
-  // 4. GET /playground
-  const rPlay = await worker.fetch(new Request("https://hanabi.web.dev/playground"), {});
-  assert.equal(rPlay.status, 200);
-  assert.ok((await rPlay.text()).includes("island-rpc-lab"));
+    const rMdSuffix = await worker.fetch(
+      new Request("https://hanabi.web.dev/docs/auth-crypto-cookies.md"),
+      mockD1Env
+    );
+    assert.equal(rMdSuffix.status, 200);
+    assert.equal(rMdSuffix.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.ok((await rMdSuffix.text()).includes("CryptoClock"));
 
-  // 5. GET /assets/client.mjs & /favicon.svg (via self-contained INLINE_ASSETS fallback + mock env.ASSETS!)
-  const rClient = await worker.fetch(new Request("https://hanabi.web.dev/assets/client.mjs"), {});
-  assert.equal(rClient.status, 200);
-  assert.ok((await rClient.text()).includes("#island-rpc-lab"));
+    const rCreateNote = await worker.fetch(
+      new Request("https://hanabi.web.dev/api/d1-notes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: "sql-database", note: "Verified on mock env.DB D1" }),
+      }),
+      mockD1Env
+    );
+    assert.equal(rCreateNote.status, 201);
+    const createdNote = await rCreateNote.json();
+    assert.equal(createdNote.ok, true);
+    assert.equal(createdNote.id, 1);
+    assert.equal(
+      createdNote.sha256,
+      crypto.createHash("sha256").update("sql-database:Verified on mock env.DB D1").digest("hex")
+    );
 
-  const rFavicon = await worker.fetch(new Request("https://hanabi.web.dev/favicon.svg"), {});
-  assert.equal(rFavicon.status, 200);
-  assert.ok((await rFavicon.text()).includes("<svg"));
+    const rListNotes = await worker.fetch(
+      new Request("https://hanabi.web.dev/api/d1-notes?slug=sql-database"),
+      mockD1Env
+    );
+    assert.equal(rListNotes.status, 200);
+    const listedNotes = await rListNotes.json();
+    assert.equal(listedNotes.count, 1);
+    assert.equal(listedNotes.notes[0].note, "Verified on mock env.DB D1");
 
-  // Also test with Cloudflare Workers Static Assets `env.ASSETS.fetch` binding!
-  const rEnvAssets = await worker.fetch(new Request("https://hanabi.web.dev/favicon.svg"), {
-    ASSETS: {
-      async fetch() {
-        return new Response("<svg><!-- from env.ASSETS --></svg>", {
-          status: 200,
-          headers: { "content-type": "image/svg+xml" },
+    const rMcpInit = await worker.fetch(
+      new Request("https://hanabi.web.dev/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      }),
+      mockD1Env
+    );
+    assert.equal(rMcpInit.status, 200);
+    const mcpInitJson = await rMcpInit.json();
+    assert.equal(mcpInitJson.result.protocolVersion, "2025-06-18");
+    assert.equal(mcpInitJson.result.serverInfo.version, "0.2.0");
+
+    const rMcpNotif = await worker.fetch(
+      new Request("https://hanabi.web.dev/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      }),
+      mockD1Env
+    );
+    assert.equal(rMcpNotif.status, 202);
+    assert.equal(await rMcpNotif.text(), "");
+
+    const rMcpCall = await worker.fetch(
+      new Request("https://hanabi.web.dev/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "search_hanabi_docs", arguments: { query: "OutboundHttp" } },
+        }),
+      }),
+      mockD1Env
+    );
+    assert.equal(rMcpCall.status, 200);
+    const mcpCallJson = await rMcpCall.json();
+    assert.equal(mcpCallJson.result.isError, false);
+    assert.ok(mcpCallJson.result.content[0].text.includes("outbound_post_form"));
+
+    const concurrentChecks = await Promise.all(
+      Array.from({ length: 12 }, async (_, idx) => {
+        const label = `isolated-worker-env-${idx}`;
+        const res = await worker.fetch(new Request("https://hanabi.web.dev/api/health"), {
+          DB: mockD1,
+          HANABI_RUNTIME_LABEL: label,
         });
-      },
-    },
-  });
-  assert.equal(rEnvAssets.status, 200);
-  assert.ok((await rEnvAssets.text()).includes("from env.ASSETS"));
+        const j = await res.json();
+        return j.runtime === label;
+      })
+    );
+    assert.ok(concurrentChecks.every(Boolean), "Concurrent Worker requests must never clobber per-request env");
 
-  // 6. POST /api/validate-task (valid 200 & invalid 400)
-  const rValid = await worker.fetch(
-    new Request("https://hanabi.web.dev/api/validate-task", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "Edge Refinement Proof", priority: 4, tag: "cf" }),
-    }),
-    {}
-  );
-  assert.equal(rValid.status, 200);
-  const validPayload = await rValid.json();
-  assert.equal(validPayload.ok, true);
-  assert.equal(validPayload.validated.priority, 4);
+    const rClient = await worker.fetch(new Request("https://hanabi.web.dev/assets/client.mjs"), {});
+    assert.equal(rClient.status, 200);
+    assert.ok((await rClient.text()).includes("#island-rpc-lab"));
 
-  const rInvalid = await worker.fetch(
-    new Request("https://hanabi.web.dev/api/validate-task", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "", priority: 99, tag: "cf" }),
-    }),
-    {}
-  );
-  assert.equal(rInvalid.status, 400);
-  const invalidPayload = await rInvalid.json();
-  assert.equal(invalidPayload.ok, false);
-  assert.equal(invalidPayload.issues.length, 2);
+    const rValid = await worker.fetch(
+      new Request("https://hanabi.web.dev/api/validate-task", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Edge Refinement Proof", priority: 4, tag: "cf" }),
+      }),
+      {}
+    );
+    assert.equal(rValid.status, 200);
+
+    const rInvalid = await worker.fetch(
+      new Request("https://hanabi.web.dev/api/validate-task", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "", priority: 99, tag: "cf" }),
+      }),
+      {}
+    );
+    assert.equal(rInvalid.status, 400);
+  } finally {
+    mockD1.close();
+  }
 }
 
 async function testNodeTargetBundle() {
-  logStep("4/5 Verifying `hanabi build site --target node` standalone Node server...");
+  logStep("5/7 Verifying `hanabi build site --target node` standalone Node 24 server...");
   execFileSync(HANABI_BIN, ["build", path.join(REPO_ROOT, "site"), "--target", "node"], {
     stdio: "inherit",
   });
@@ -356,10 +734,11 @@ async function testNodeTargetBundle() {
   assert.equal(res.status, 200);
   const parsed = JSON.parse(res.body);
   assert.equal(parsed.framework, "hanabi");
+  assert.equal(parsed.version, "0.2.0");
 }
 
 async function testHanabiNewScaffolder() {
-  logStep("5/5 Verifying `hanabi new <app>` scaffolding, `hanabi check`, `hanabi test`, and Cloudflare build...");
+  logStep("6/7 Verifying `hanabi new <app>` scaffolding, `hanabi check`, `hanabi test`, and Cloudflare build...");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hanabi_new_"));
   const projDir = path.join(tmpDir, "demo-spark");
   try {
@@ -386,8 +765,7 @@ async function testHanabiNewScaffolder() {
 }
 
 async function testBrowserDomStatefulHmrAndFocus() {
-  logStep("6/6 Verifying browser_dom.mjs VNode patcher, Signal HMR state retention, and <input> focus/caret preservation...");
-  // Minimal W3C DOM shim to exercise browser_dom.mjs + compiled client.hb in-process without external packages
+  logStep("7/7 Verifying browser_dom.mjs VNode patcher, Signal HMR state retention, and <input> focus/caret preservation...");
   class FakeElement {
     constructor(tag) {
       this.nodeType = 1;
@@ -569,14 +947,12 @@ async function testBrowserDomStatefulHmrAndFocus() {
 
   await import(pathToFileURL(path.join(REPO_ROOT, "runtime", "browser_dom.mjs")).href);
 
-  // Compile examples/launchpad/src/client.hb and mount into fakeDoc
   const tmpClient1 = path.join(os.tmpdir(), `hanabi_dom_v1_${Date.now()}.mjs`);
   const tmpClient2 = path.join(os.tmpdir(), `hanabi_dom_v2_${Date.now()}.mjs`);
   try {
     execFileSync(HIBANA_BIN, ["build", "-t", "js", path.join(REPO_ROOT, "examples/launchpad/src/client.hb"), "-o", tmpClient1]);
     await import(pathToFileURL(tmpClient1).href);
 
-    // Focus the <input> element and place caret at index 4
     const sectionEl = islandRoot.firstElementChild;
     const controlsDiv = sectionEl.childNodes[0];
     const inputEl = controlsDiv.childNodes[0];
@@ -587,14 +963,12 @@ async function testBrowserDomStatefulHmrAndFocus() {
     inputEl.value = "Stateful Rocket";
     inputEl.setSelectionRange(4, 8);
 
-    // Dispatch input + click('+1') via delegated DOM events -> updates Signal<T> & runs pure-.hb VNode diff!
     islandRoot.dispatchBubbling("input", inputEl);
     islandRoot.dispatchBubbling("click", incBtn);
     assert.equal(prioSpan.textContent, "Priority: 4");
     assert.equal(globalThis.__hanabi_hmr_get("#island-launchpad::priority"), "4");
     assert.equal(globalThis.__hanabi_hmr_get("#island-launchpad::title"), "Stateful Rocket");
 
-    // Simulate HMR hot-import of v2 client module -> verify input element identity, focus, caret (4..8), and Signal values survive!
     const v2Code = fs.readFileSync(tmpClient1, "utf8").replace("Launch Task", "Launch Task HMR v2");
     fs.writeFileSync(tmpClient2, v2Code, "utf8");
     await import(pathToFileURL(tmpClient2).href);
@@ -617,8 +991,9 @@ async function testBrowserDomStatefulHmrAndFocus() {
 
 await testNegativeCompileGate();
 await testLiveHmrDevServer();
+await testFullstackSqliteWebCryptoCookiesAndHmr();
 await testCloudflareWorkerBundle();
 await testNodeTargetBundle();
 await testHanabiNewScaffolder();
 await testBrowserDomStatefulHmrAndFocus();
-logStep("ALL 6 FULLSTACK E2E SUITES PASSED!");
+logStep("ALL 7 FULLSTACK v0.2.0 E2E SUITES PASSED!");

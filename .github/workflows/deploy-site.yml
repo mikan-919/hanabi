@@ -43,7 +43,7 @@ jobs:
           hanabi test site
           hanabi build site --target cloudflare
 
-      - name: Smoke-Test Cloudflare Worker `default.fetch()` (SSR + 200/400 Refinement RPC)
+      - name: Smoke-Test Cloudflare Worker `default.fetch()` (SSR + Markdown + MCP + 200/400 Refinement RPC)
         run: |
           node --input-type=module - << 'EOF'
           import assert from "node:assert/strict";
@@ -58,6 +58,26 @@ jobs:
 
           const docsRes = await worker.fetch(new Request("http://localhost/docs/getting-started"), {});
           assert.equal(docsRes.status, 200);
+
+          const mdRes = await worker.fetch(
+            new Request("http://localhost/docs/sql-database", { headers: { Accept: "text/markdown" } }),
+            {}
+          );
+          assert.equal(mdRes.status, 200);
+          assert.equal(mdRes.headers.get("content-type"), "text/markdown; charset=utf-8");
+          assert.ok(Number(mdRes.headers.get("x-markdown-tokens")) > 20);
+
+          const mcpRes = await worker.fetch(
+            new Request("http://localhost/mcp", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+            }),
+            {}
+          );
+          assert.equal(mcpRes.status, 200);
+          const mcpJson = await mcpRes.json();
+          assert.equal(mcpJson.result.tools.length, 2);
 
           const assetRes = await worker.fetch(new Request("http://localhost/assets/client.mjs"), {});
           assert.equal(assetRes.status, 200);
@@ -81,7 +101,7 @@ jobs:
             {}
           );
           assert.equal(badRpc.status, 400);
-          console.log("[smoke-test] Worker default.fetch() verified: / (200), /docs/getting-started (200), /assets/client.mjs (200), POST /api/validate-task (200 & 400).");
+          console.log("[smoke-test] Worker v0.2.0 default.fetch() verified: SSR (200), Markdown (200), MCP (200), assets (200), POST /api/validate-task (200 & 400).");
           EOF
 
       - name: Check Cloudflare Secrets Availability
@@ -109,7 +129,7 @@ jobs:
         if: steps.cf_secrets.outputs.configured != 'true'
         run: |
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## `site/dist/worker.mjs` Built & Edge-Verified (`200` / `400` Smoke Tests Passed)
+          ## `site/dist/worker.mjs` Built & Edge-Verified (`200` / `400` / Markdown / MCP Smoke Tests Passed)
 
           Automatic live deployment to **Cloudflare Workers (`hanabi-web`)** was skipped because `CLOUDFLARE_API_TOKEN` and/or `CLOUDFLARE_ACCOUNT_ID` are not yet registered in Repository Secrets.
 

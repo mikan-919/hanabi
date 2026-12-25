@@ -1,9 +1,16 @@
 // hanabi cloudflare_worker.mjs — Zero-dependency Cloudflare Module Worker adapter
-// supporting both Workers Static Assets (`env.ASSETS`) and self-contained inline asset fallback.
+// supporting Workers Static Assets (`env.ASSETS`), inline asset fallback, multi-header
+// preservation (`Set-Cookie`), and concurrency-safe per-request capability context (`env.DB`, secrets).
+
+// @hanabi-bundle-strip-start
+import { installHanabiServerCaps, runWithHanabiRequestContext } from "./server_caps.mjs";
+// @hanabi-bundle-strip-end
+
+installHanabiServerCaps();
 
 export function createCloudflareWorker(getHandler, inlineAssets = {}) {
   return {
-    async fetch(request, env, _ctx) {
+    async fetch(request, env, ctx) {
       const url = new URL(request.url);
       const method = (request.method || "GET").toUpperCase();
 
@@ -37,7 +44,7 @@ export function createCloudflareWorker(getHandler, inlineAssets = {}) {
         }
       }
 
-      // 2. Hibana SSR & Refinement RPC Router execution at the edge
+      // 2. Hibana SSR, Fullstack Capabilities & Refinement RPC Router execution at the edge
       const handler = typeof getHandler === "function" ? getHandler() : null;
       if (typeof handler !== "function") {
         return new Response("hanabi worker handler is not registered", { status: 503 });
@@ -49,17 +56,21 @@ export function createCloudflareWorker(getHandler, inlineAssets = {}) {
       });
 
       const body = method === "GET" || method === "HEAD" ? "" : await request.text();
-      const rawRes = await handler({
-        method,
-        url: request.url,
-        headers,
-        body,
-      });
+      const rawRes = await runWithHanabiRequestContext(
+        { target: "cloudflare", env: env || {}, executionCtx: ctx || null },
+        () =>
+          handler({
+            method,
+            url: request.url,
+            headers,
+            body,
+          })
+      );
 
       const resHeaders = new Headers();
       if (Array.isArray(rawRes.headers)) {
         for (const h of rawRes.headers) {
-          if (h && h.name) resHeaders.set(h.name, h.value ?? "");
+          if (h && h.name) resHeaders.append(h.name, h.value ?? "");
         }
       }
 

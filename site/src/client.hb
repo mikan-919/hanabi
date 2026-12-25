@@ -1,9 +1,9 @@
 // Official `hanabi` Site Interactive Browser Islands (`site/src/client.hb`) — 100% Hibana.
 // Hydrates:
-//   1. `#island-copy-cmd`     (Hero one-liner command copy button)
+//   1. `#island-copy-cmd`     (Specification command copy button)
 //   2. `#island-home-counter` (Homepage quick Signal<int> counter)
 //   3. `#island-rpc-lab`      (Playground live refinement pre-check + Edge `/api/validate-task` 200/400 inspector)
-//   4. `#island-signal-lab`   (Playground Signal<T> step counter & live capability matrix filter)
+//   4. `#island-signal-lab`   (Playground Signal<T> step counter & v0.2.0 capability matrix filter)
 
 use std -> *
 use hanabi::jsx -> *
@@ -12,12 +12,8 @@ use hanabi::schema -> { validation_error_to_json }
 use hanabi::client -> *
 use shared -> { validate_task_payload, validated_task_to_json }
 
-extern '' {
-    fn __hanabi_now_ms() -> float with {}
-}
-
 fn render_copy_box(copied: bool) -> VNode {
-    let label = if copied { 'Copied!' } else { 'Copy' }
+    let label = if copied { 'Copied' } else { 'Copy' }
     let btn_cls = if copied { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
     let view = <div class='cmd-shell'>
         <div class='cmd-text'>
@@ -32,10 +28,10 @@ fn render_copy_box(copied: bool) -> VNode {
 fn render_home_counter(count: int) -> VNode {
     let view = <div class='btn-group'>
         <button type='button' class='btn btn-sm' onclick={on_click('dec')}>{txt('-1')}</button>
-        <span class='status-pill pill-ok'>{txt(`Signal<int> = {count}`)}</span>
+        <span class='status-tag tag-ok'>{txt(`Signal<int> = {count}`)}</span>
         <button type='button' class='btn btn-sm' onclick={on_click('inc')}>{txt('+1')}</button>
-        <button type='button' class='btn btn-sm' onclick={on_click('burst')}>{txt('+10 Spark')}</button>
-        <a href='/playground' class='btn btn-sm btn-primary'>{txt('Full Edge RPC Playground ->')}</a>
+        <button type='button' class='btn btn-sm' onclick={on_click('burst')}>{txt('+10')}</button>
+        <a href='/playground' class='btn btn-sm btn-primary'>{txt('Open Full RPC Lab ->')}</a>
     </div>
     view
 }
@@ -74,13 +70,13 @@ fn render_rpc_lab(
         },
     }
 
-    let pre_cls = if client_precheck.first { 'status-pill pill-ok' } else { 'status-pill pill-err' }
+    let pre_cls = if client_precheck.first { 'status-tag tag-ok' } else { 'status-tag tag-err' }
     let badge_cls = if last_status == 200 {
-        'status-pill pill-ok'
+        'status-tag tag-ok'
     } else if last_status >= 400 {
-        'status-pill pill-err'
+        'status-tag tag-err'
     } else {
-        'status-pill pill-idle'
+        'status-tag tag-idle'
     }
     let badge_txt = if last_status == 0 {
         'Edge RPC: Ready'
@@ -120,8 +116,8 @@ fn render_rpc_lab(
         </div>
 
         <div class='btn-group'>
-            <button type='button' class='btn btn-sm btn-primary' onclick={on_click('send_current')}>{txt('Send to /api/validate-task')}</button>
-            <button type='button' class='btn btn-sm btn-danger' onclick={on_click('inject_invalid_99')}>{txt('Test Invalid Payload (priority: 99, title: "")')}</button>
+            <button type='button' class='btn btn-sm btn-primary' onclick={on_click('send_current')}>{txt('POST /api/validate-task')}</button>
+            <button type='button' class='btn btn-sm btn-danger' onclick={on_click('inject_invalid_99')}>{txt('Inject Invalid (priority: 99, title: "")')}</button>
             <button type='button' class='btn btn-sm' onclick={on_click('inject_valid_preset')}>{txt('Reset Valid Preset (P5)')}</button>
         </div>
 
@@ -144,10 +140,12 @@ fn catalog_rows() -> Vec<FeatureRow> {
     [
         FeatureRow { name: 'Atom Hygienic JSX & <>...</>', layer: 'Compile-Time', guarantee: 'Tag mismatch -> macro error' },
         FeatureRow { name: 'StatusCode = int[100..=599]', layer: 'Compile-Time', guarantee: 'Pure-Rust LIA proof' },
-        FeatureRow { name: 'Client/Server Capability Firewall', layer: 'Compile-Time', guarantee: 'Blocks DB/Fs in Islands' },
-        FeatureRow { name: 'RFC 8259 JSON + refine<T>', layer: 'Runtime', guarantee: 'Structured 400 JSON issues' },
-        FeatureRow { name: 'Signal<T> + Pure-.hb VNode Diff', layer: 'Runtime', guarantee: 'Stateful <50ms HMR' },
-        FeatureRow { name: 'Cloudflare Workers + Static Assets', layer: 'Edge', guarantee: '0 node_modules single worker.mjs' },
+        FeatureRow { name: 'Client/Server Capability Firewall', layer: 'Compile-Time', guarantee: 'Blocks SqlDb/CryptoClock in Islands' },
+        FeatureRow { name: 'SqlDb (Cloudflare D1 & node:sqlite)', layer: 'Server', guarantee: 'Unified query/execute/batch + HMR WAL' },
+        FeatureRow { name: 'CryptoClock + Multi-Set-Cookie', layer: 'Server', guarantee: 'WebCrypto HMAC-SHA256 & constant-time XOR' },
+        FeatureRow { name: 'OutboundHttp (OAuth2 + Timeout)', layer: 'Server', guarantee: 'Web fetch + AbortSignal.timeout(100..60000)' },
+        FeatureRow { name: 'Agent Markdown Negotiation', layer: 'Agent', guarantee: 'Accept: text/markdown + x-markdown-tokens' },
+        FeatureRow { name: 'Streamable HTTP MCP (2025-06-18)', layer: 'Agent', guarantee: 'Zero-SDK JSON-RPC 2.0 on POST /mcp' },
     ]
 }
 
@@ -161,27 +159,27 @@ fn render_signal_lab(count: int, filter_layer: String, query: String) -> VNode {
 
     let cls_all = if filter_layer == 'All' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
     let cls_ct = if filter_layer == 'Compile-Time' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
-    let cls_rt = if filter_layer == 'Runtime' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
-    let cls_ed = if filter_layer == 'Edge' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
+    let cls_sv = if filter_layer == 'Server' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
+    let cls_ag = if filter_layer == 'Agent' { 'btn btn-sm btn-primary' } else { 'btn btn-sm' }
 
     let view = <div>
         <div class='btn-group'>
             <button type='button' class='btn btn-sm' onclick={on_click('c_dec')}>{txt('-1')}</button>
-            <span class='status-pill pill-ok'>{txt(`HMR Signal<int> = {count}`)}</span>
+            <span class='status-tag tag-ok'>{txt(`HMR Signal<int> = {count}`)}</span>
             <button type='button' class='btn btn-sm' onclick={on_click('c_inc')}>{txt('+1')}</button>
             <button type='button' class='btn btn-sm' onclick={on_click('c_plus10')}>{txt('+10')}</button>
             <button type='button' class='btn btn-sm' onclick={on_click('c_reset')}>{txt('Reset')}</button>
         </div>
 
         <div class='field-row'>
-            <input class='input' value={query} oninput={on_input('set_query')} placeholder='Filter capabilities (e.g. LIA, JSX, HMR, Workers)...' />
+            <input class='input' value={query} oninput={on_input('set_query')} placeholder='Filter v0.2.0 modules (e.g. SqlDb, D1, HMAC, MCP, markdown)...' />
         </div>
 
         <div class='btn-group'>
             <button type='button' class={cls_all} onclick={on_click('f_all')}>{txt('All')}</button>
             <button type='button' class={cls_ct} onclick={on_click('f_ct')}>{txt('Compile-Time')}</button>
-            <button type='button' class={cls_rt} onclick={on_click('f_rt')}>{txt('Runtime')}</button>
-            <button type='button' class={cls_ed} onclick={on_click('f_ed')}>{txt('Edge')}</button>
+            <button type='button' class={cls_sv} onclick={on_click('f_sv')}>{txt('Server')}</button>
+            <button type='button' class={cls_ag} onclick={on_click('f_ag')}>{txt('Agent')}</button>
         </div>
 
         <ul class='feature-list'>
@@ -246,14 +244,14 @@ fn main() {
     })
 
     mount_island('#island-rpc-lab', { ctx ->
-            let title = ctx.signal('title', 'Deploy hanabi Worker to Cloudflare Edge')
+            let title = ctx.signal('title', 'Deploy hanabi v0.2.0 Worker + D1')
         let prio_str = ctx.signal('prio_str', '5')
-        let tag = ctx.signal('tag', 'cloudflare-edge')
+        let tag = ctx.signal('tag', 'cloudflare-d1')
         let last_status = ctx.signal('last_status', 0)
         let latency = ctx.signal('latency', '0ms')
         let rpc_output = ctx.signal(
             'rpc_output',
-            '// Click "Send to /api/validate-task" or "Test Invalid Payload (priority: 99)"\n// to inspect the live Hibana RFC 8259 JSON + refine<T> response.',
+            '// Click "POST /api/validate-task" or "Inject Invalid (priority: 99)"\n// to inspect the live Hibana RFC 8259 JSON + refine<T> response.',
         )
 
         ctx.on('set_title', { ev -> title.set(ev.value) })
@@ -271,10 +269,10 @@ fn main() {
             execute_rpc_validation(raw, last_status, latency, rpc_output)
         })
         ctx.on('inject_valid_preset', { _ ->
-                title.set('Verify zero-node_modules Worker SSR')
+                title.set('Verify zero-node_modules Worker + D1 + MCP')
             prio_str.set('5')
-            tag.set('production')
-            let raw = build_candidate_json('Verify zero-node_modules Worker SSR', '5', 'production')
+            tag.set('v0.2.0')
+            let raw = build_candidate_json('Verify zero-node_modules Worker + D1 + MCP', '5', 'v0.2.0')
             execute_rpc_validation(raw, last_status, latency, rpc_output)
         })
 
@@ -302,8 +300,8 @@ fn main() {
         ctx.on('set_query', { ev -> query.set(ev.value) })
         ctx.on('f_all', { _ -> layer.set('All') })
         ctx.on('f_ct', { _ -> layer.set('Compile-Time') })
-        ctx.on('f_rt', { _ -> layer.set('Runtime') })
-        ctx.on('f_ed', { _ -> layer.set('Edge') })
+        ctx.on('f_sv', { _ -> layer.set('Server') })
+        ctx.on('f_ag', { _ -> layer.set('Agent') })
 
         { -> render_signal_lab(count.get(), layer.get(), query.get()) }
     })

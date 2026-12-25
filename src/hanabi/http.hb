@@ -1,4 +1,5 @@
-// hanabi::http — Refinement-typed HTTP core (StatusCode = 100..=599), URL percent decoding, and Web Standard FFI bridge.
+// hanabi::http — Refinement-typed HTTP core (StatusCode = 100..=599), multi-header preservation,
+// Agent Markdown content negotiation, URL percent decoding, and Web Standard FFI bridge.
 
 use std -> *
 use jsx -> *
@@ -286,7 +287,16 @@ pub fn request_from_raw(raw: RawHttpRequest) -> Request with {} {
     let mut hdrs = Map::empty<String, String>()
     for i in 0..raw.headers.len() {
         let h = raw.headers[i]
-        hdrs = hdrs.insert(ascii_lower(h.name), h.value)
+        let low = ascii_lower(h.name)
+        match hdrs.get(low) {
+            Some(prev) -> {
+                let sep = if low == 'cookie' { '; ' } else { ', ' }
+                hdrs = hdrs.insert(low, prev + sep + h.value)
+            },
+            None -> {
+                hdrs = hdrs.insert(low, h.value)
+            },
+        }
     }
     Request {
         method: parse_method(raw.method),
@@ -338,6 +348,18 @@ pub fn Request::with_method(method: String, url: String, body: String) -> Reques
     })
 }
 
+pub fn Request::with_header(req: Request, name: String, value: String) -> Request with {} {
+    Request {
+        method: req.method,
+        path: req.path,
+        raw_query: req.raw_query,
+        query: req.query,
+        params: req.params,
+        headers: req.headers.insert(ascii_lower(name), value),
+        body: req.body,
+    }
+}
+
 pub fn Request::param(req: Request, key: String) -> Option<String> with {} {
     req.params.get(key)
 }
@@ -348,6 +370,89 @@ pub fn Request::query_param(req: Request, key: String) -> Option<String> with {}
 
 pub fn Request::header(req: Request, key: String) -> Option<String> with {} {
     req.headers.get(ascii_lower(key))
+}
+
+fn parse_accept_q(params: Vec<String>) -> float {
+    let mut q = 1.0
+    let mut i: int[k -> k >= 0] = 1
+    while i < params.len() {
+        let p = ascii_lower(params[i].trim())
+        if p.starts_with('q=') {
+            let plen = p.chars().len()
+            if plen >= 2 {
+                let q_raw = p.slice(2, plen).trim()
+                match q_raw.parse_float() {
+                    Ok(qv) -> {
+                        q = qv
+                    },
+                    Err(_) -> (),
+                }
+            }
+        }
+        i = i + 1
+    }
+    q
+}
+
+pub fn Request::wants_markdown(req: Request) -> bool with {} {
+    if ascii_lower(req.path).ends_with('.md') {
+        return true
+    }
+    let accept_raw = match Request::header(req, 'accept') {
+        Some(v) -> v,
+        None -> return false,
+    }
+    let entries = accept_raw.split(',')
+    let mut md_q = -1.0
+    let mut md_idx = -1
+    let mut html_q = -1.0
+    let mut html_idx = -1
+
+    for i in 0..entries.len() {
+        let segs = entries[i].split(';')
+        if segs.len() > 0 {
+            let media = ascii_lower(segs[0].trim())
+            let q = parse_accept_q(segs)
+            if media == 'text/markdown' || media == 'text/x-markdown' {
+                if q > md_q {
+                    md_q = q
+                    md_idx = i
+                }
+            } else if media == 'text/html' || media == 'application/xhtml+xml' {
+                if q > html_q {
+                    html_q = q
+                    html_idx = i
+                }
+            }
+        }
+    }
+
+    if md_q <= 0.0 {
+        return false
+    }
+    if html_q < 0.0 {
+        return true
+    }
+    if md_q > html_q {
+        return true
+    }
+    if md_q == html_q && md_idx >= 0 && html_idx >= 0 && md_idx < html_idx {
+        return true
+    }
+    false
+}
+
+pub fn estimate_markdown_tokens(md: String) -> int[t -> t >= 0] with {} {
+    let byte_len = md.to_utf8_bytes().len()
+    if byte_len == 0 {
+        return 0
+    }
+    let est = (byte_len + 3) / 4
+    if est >= 0 {
+        est
+    } else {
+        0
+    }
 }
 
 pub fn Response::html(status: StatusCode, html_body: String) -> Response with {} {
@@ -382,6 +487,20 @@ pub fn Response::text(status: StatusCode, text_body: String) -> Response with {}
     }
 }
 
+pub fn Response::markdown(status: StatusCode, md: String) -> Response with {} {
+    let tokens = estimate_markdown_tokens(md)
+    Response {
+        status: status,
+        headers: [
+            Pair { first: 'content-type', second: 'text/markdown; charset=utf-8' },
+            Pair { first: 'vary', second: 'Accept' },
+            Pair { first: 'x-markdown-tokens', second: tokens.to_string() },
+            Pair { first: 'content-signal', second: 'ai-train=yes, search=yes, ai-input=yes' },
+        ],
+        body: md,
+    }
+}
+
 pub fn Response::redirect(status: StatusCode, location: String) -> Response with {} {
     Response {
         status: status,
@@ -397,8 +516,10 @@ pub fn Response::with_header(res: Response, name: String, value: String) -> Resp
     for i in 0..res.headers.len() {
         let p = res.headers[i]
         if ascii_lower(p.first) == target {
-            updated = updated.push(Pair { first: name, second: value })
-            replaced = true
+            if !replaced {
+                updated = updated.push(Pair { first: name, second: value })
+                replaced = true
+            }
         } else {
             updated = updated.push(p)
         }
@@ -413,6 +534,14 @@ pub fn Response::with_header(res: Response, name: String, value: String) -> Resp
     }
 }
 
+pub fn Response::append_header(res: Response, name: String, value: String) -> Response with {} {
+    Response {
+        status: res.status,
+        headers: res.headers.push(Pair { first: name, second: value }),
+        body: res.body,
+    }
+}
+
 pub fn Response::header_value(res: Response, name: String) -> Option<String> with {} {
     let target = ascii_lower(name)
     for i in 0..res.headers.len() {
@@ -422,6 +551,18 @@ pub fn Response::header_value(res: Response, name: String) -> Option<String> wit
         }
     }
     None
+}
+
+pub fn Response::header_values(res: Response, name: String) -> Vec<String> with {} {
+    let target = ascii_lower(name)
+    let mut vals: Vec<String> = []
+    for i in 0..res.headers.len() {
+        let p = res.headers[i]
+        if ascii_lower(p.first) == target {
+            vals = vals.push(p.second)
+        }
+    }
+    vals
 }
 
 pub fn Response::bad_request_validation(err: ValidationError) -> Response with {} {

@@ -1,0 +1,15 @@
+// Negative compile-time fixture 4: Calling SqlDb or CryptoClock inside client mount_island must fail static effect checking.
+use hanabi::jsx -> *
+use hanabi::client -> *
+use hanabi::db -> *
+use hanabi::crypto -> *
+
+fn main() {
+    mount_island('#app', { ctx ->
+        ctx.on('leak_sql_and_crypto', { _ ->
+            let _ = SqlDb::query('SELECT secret FROM users', [])
+            let _ = CryptoClock::hmac_sha256_hex('master_key', 'payload')
+        })
+        { -> <div>{txt('forbidden server cap leak')}</div> }
+    })
+}

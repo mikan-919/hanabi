@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // hanabi dev_server.mjs — Fullstack zero-dependency HMR dev server:
 // 1. <50ms incremental client rebuild + SSE `client-update` (stateful Signal & focus-preserving VNode HMR)
-// 2. Zero-downtime atomic server ESM hot-swap (`?v=<seq>`) without dropping TCP listener or in-memory state
+// 2. Zero-downtime atomic server ESM hot-swap (`?v=<seq>`) without dropping TCP listener or node:sqlite state
 // 3. Non-crashing browser diagnostic overlay via SSE `compile-error` on refinement proof / syntax errors
 
 import http from "node:http";
@@ -10,7 +10,15 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { guessMimeType, readRequestBody, tryServeStaticFile } from "./node_host.mjs";
+import { buildNodeOutHeaders, readRequestBody, tryServeStaticFile } from "./node_host.mjs";
+import {
+  closeAllHanabiSqliteConnections,
+  installHanabiServerCaps,
+  runWithHanabiRequestContext,
+  setHanabiDefaultAppDir,
+} from "./server_caps.mjs";
+
+installHanabiServerCaps();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FRAMEWORK_DIR = path.resolve(__dirname, "..");
@@ -105,6 +113,7 @@ export async function startDevServer(opts) {
   const cacheDir = path.join(appDir, ".hanabi");
   fs.mkdirSync(cacheDir, { recursive: true });
 
+  setHanabiDefaultAppDir(appDir);
   ensureFrameworkLink(appDir, frameworkDir);
 
   const serverEntry = path.join(srcDir, "server.hb");
@@ -171,7 +180,7 @@ export async function startDevServer(opts) {
       ].join("\n");
     }
 
-    // 2. Compile & hot-import server.hb if relevant
+    // 2. Compile & hot-import server.hb if relevant (preserving live node:sqlite pool!)
     if (!isClientOnly || activeServerHandler === null) {
       const serverOut = path.join(cacheDir, `server.v${nextSeq}.mjs`);
       const sRes = await runHibanaBuildJs(hibanaBin, serverEntry, serverOut);
@@ -315,28 +324,26 @@ export async function startDevServer(opts) {
 
       const headers = [];
       for (const [k, v] of Object.entries(req.headers)) {
-        if (Array.isArray(v)) headers.push({ name: k, value: v.join(", ") });
-        else if (typeof v === "string") headers.push({ name: k, value: v });
+        if (Array.isArray(v)) {
+          headers.push({ name: k, value: k.toLowerCase() === "cookie" ? v.join("; ") : v.join(", ") });
+        } else if (typeof v === "string") {
+          headers.push({ name: k, value: v });
+        }
       }
       const method = req.method || "GET";
       const body = method === "GET" || method === "HEAD" ? "" : await readRequestBody(req);
-      const rawRes = await activeServerHandler({
-        method,
-        url: parsed.href,
-        headers,
-        body,
-      });
+      const rawRes = await runWithHanabiRequestContext(
+        { target: "node", env: process.env, appDir },
+        () =>
+          activeServerHandler({
+            method,
+            url: parsed.href,
+            headers,
+            body,
+          })
+      );
 
-      const outHeaders = {};
-      let contentType = "";
-      if (Array.isArray(rawRes.headers)) {
-        for (const h of rawRes.headers) {
-          if (h && h.name) {
-            outHeaders[h.name] = h.value ?? "";
-            if (h.name.toLowerCase() === "content-type") contentType = String(h.value);
-          }
-        }
-      }
+      const { outHeaders, contentType } = buildNodeOutHeaders(rawRes.headers);
 
       let bodyStr = String(rawRes.body ?? "");
       if (contentType.includes("text/html") && !bodyStr.includes("/assets/client.mjs")) {
@@ -364,6 +371,24 @@ export async function startDevServer(opts) {
     }
   });
 
+  function shutdownCleanly() {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    try { watcher.close(); } catch (_) {}
+    for (const c of sseClients) {
+      try { c.end(); } catch (_) {}
+    }
+    closeAllHanabiSqliteConnections();
+  }
+
+  process.once("SIGTERM", () => {
+    shutdownCleanly();
+    server.close(() => process.exit(0));
+  });
+  process.once("SIGINT", () => {
+    shutdownCleanly();
+    server.close(() => process.exit(0));
+  });
+
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => {
@@ -377,10 +402,7 @@ export async function startDevServer(opts) {
         port: actualPort,
         close: () =>
           new Promise((r) => {
-            watcher.close();
-            for (const c of sseClients) {
-              try { c.end(); } catch (_) {}
-            }
+            shutdownCleanly();
             server.close(() => r());
           }),
       });
