@@ -1,0 +1,129 @@
+name: Deploy Official Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "src/**"
+      - "runtime/**"
+      - "build.hb"
+      - ".github/workflows/deploy-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Build, Edge Smoke-Test & Deploy to Cloudflare Workers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Hibana v0.4.1 & Build `hanabi` CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/mikan-919/hibana/main/install.sh | HIBANA_VERSION=v0.4.1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/hibana" build.hb
+          cp dist/hanabi "$HOME/.local/bin/hanabi"
+          chmod +x "$HOME/.local/bin/hanabi"
+          "$HOME/.local/bin/hanabi" --version
+
+      - name: Test & Build Official Site (`hanabi build site --target cloudflare`)
+        run: |
+          set -euo pipefail
+          hanabi test site
+          hanabi build site --target cloudflare
+
+      - name: Smoke-Test Cloudflare Worker `default.fetch()` (SSR + 200/400 Refinement RPC)
+        run: |
+          node --input-type=module - << 'EOF'
+          import assert from "node:assert/strict";
+          import workerMod from "./site/dist/worker.mjs";
+          const worker = workerMod.default;
+
+          const homeRes = await worker.fetch(new Request("http://localhost/"), {});
+          assert.equal(homeRes.status, 200);
+          const homeHtml = await homeRes.text();
+          assert.ok(homeHtml.startsWith("<!DOCTYPE html>"));
+          assert.ok(homeHtml.includes("hanabi"));
+
+          const docsRes = await worker.fetch(new Request("http://localhost/docs/getting-started"), {});
+          assert.equal(docsRes.status, 200);
+
+          const assetRes = await worker.fetch(new Request("http://localhost/assets/client.mjs"), {});
+          assert.equal(assetRes.status, 200);
+
+          const okRpc = await worker.fetch(
+            new Request("http://localhost/api/validate-task", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ title: "Cloudflare Edge Smoke", priority: 5, tag: "cd" }),
+            }),
+            {}
+          );
+          assert.equal(okRpc.status, 200);
+
+          const badRpc = await worker.fetch(
+            new Request("http://localhost/api/validate-task", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ title: "", priority: 99, tag: "cd" }),
+            }),
+            {}
+          );
+          assert.equal(badRpc.status, 400);
+          console.log("[smoke-test] Worker default.fetch() verified: / (200), /docs/getting-started (200), /assets/client.mjs (200), POST /api/validate-task (200 & 400).");
+          EOF
+
+      - name: Check Cloudflare Secrets Availability
+        id: cf_secrets
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy `site/` to Cloudflare Workers (`hanabi-web`)
+        if: steps.cf_secrets.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          command: deploy
+
+      - name: Cloudflare Secrets Setup Instructions (Skipped Live Deploy Cleanly)
+        if: steps.cf_secrets.outputs.configured != 'true'
+        run: |
+          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## `site/dist/worker.mjs` Built & Edge-Verified (`200` / `400` Smoke Tests Passed)
+
+          Automatic live deployment to **Cloudflare Workers (`hanabi-web`)** was skipped because `CLOUDFLARE_API_TOKEN` and/or `CLOUDFLARE_ACCOUNT_ID` are not yet registered in Repository Secrets.
+
+          ### Enable Automatic Cloudflare Workers Deployment
+          1. Open **Settings -> Secrets and variables -> Actions** in `mikan-919/hanabi`.
+          2. Add the following Repository Secrets:
+             - `CLOUDFLARE_API_TOKEN` (Cloudflare API token with **Workers Scripts: Edit** permission)
+             - `CLOUDFLARE_ACCOUNT_ID` (Your Cloudflare Account ID)
+          3. Re-run this workflow via **Actions -> Deploy Official Site -> Run workflow** (or push to `main`).
+
+          ### Or Deploy Directly from Local Terminal
+          ```sh
+          hanabi build site --target cloudflare
+          npx wrangler deploy --config site/wrangler.toml
+          ```
+          EOF
+          echo "Cloudflare secrets not configured yet — wrote setup guide to GitHub Step Summary."

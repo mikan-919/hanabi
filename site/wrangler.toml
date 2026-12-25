@@ -1,0 +1,12 @@
+name = "hanabi-web"
+main = "dist/worker.mjs"
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = true
+
+[assets]
+directory = "dist/public"
+binding = "ASSETS"
+not_found_handling = "none"
+run_worker_first = true

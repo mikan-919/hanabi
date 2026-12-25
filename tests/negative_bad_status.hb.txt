@@ -1,0 +1,7 @@
+// Negative compile-time fixture 2: Out-of-range HTTP status code (999) must fail Hibana LIA refinement proof.
+use hanabi::http -> *
+
+fn main() {
+    let bad = Response::text(999, 'Invalid HTTP status code')
+    put(bad.status)
+}

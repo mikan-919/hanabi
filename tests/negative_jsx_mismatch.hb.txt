@@ -1,0 +1,7 @@
+// Negative compile-time fixture 1: Mismatched JSX closing tag must fail macro expansion.
+use hanabi::jsx -> *
+
+fn main() {
+    let broken = <section class='card'><h1>{txt('Hello')}</h1></div>
+    put(broken)
+}

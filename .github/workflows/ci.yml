@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Format, Prover Check, Zero-Port Tests, Edge Build & HMR E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify Zero External npm Dependencies
+        run: |
+          set -euo pipefail
+          test ! -d node_modules
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const deps = Object.keys(pkg.dependencies || {});
+            const devDeps = Object.keys(pkg.devDependencies || {});
+            if (deps.length > 0 || devDeps.length > 0) {
+              console.error("External npm dependencies are forbidden:", { deps, devDeps });
+              process.exit(1);
+            }
+          '
+
+      - name: Install Hibana v0.4.1
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/mikan-919/hibana/main/install.sh | HIBANA_VERSION=v0.4.1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/hibana" --version
+
+      - name: Check `hibana fmt` Zero-Diff & Idempotency
+        run: |
+          set -euo pipefail
+          hibana fmt src/hanabi/*.hb src/cli/main.hb build.hb tests/framework_test.hb examples/launchpad/src/*.hb site/src/*.hb
+          git diff --exit-code
+
+      - name: Build & Install `hanabi` CLI
+        run: |
+          set -euo pipefail
+          hibana build.hb
+          cp dist/hanabi "$HOME/.local/bin/hanabi"
+          chmod +x "$HOME/.local/bin/hanabi"
+          hanabi --version
+
+      - name: Static Type, JSX & LIA Refinement Proof Check (`hanabi check`)
+        run: |
+          set -euo pipefail
+          hanabi check .
+          hanabi check examples/launchpad
+          hanabi check site
+
+      - name: Zero-Port In-Memory Unit & Fullstack Tests (`hanabi test`)
+        run: |
+          set -euo pipefail
+          hanabi test .
+          hanabi test examples/launchpad
+          hanabi test site
+
+      - name: Build Official Site for Cloudflare Workers & Node.js
+        run: |
+          set -euo pipefail
+          hanabi build site --target cloudflare
+          hanabi build site --target node
+          test -f site/dist/worker.mjs
+          test -f site/dist/server.mjs
+          test -f site/dist/public/assets/client.mjs
+
+      - name: Real-Process HTTP, Stateful HMR, Compile-Error Overlay & Worker E2E
+        run: node tests/e2e_hmr_test.mjs

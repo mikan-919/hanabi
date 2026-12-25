@@ -1,0 +1,16 @@
+{
+  "name": "hanabi-framework",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency fullstack web framework with hygienic JSX, refinement-proved RPC, colorless async, and stateful HMR — written 100% in Hibana",
+  "scripts": {
+    "build:cli": "hibana build.hb",
+    "check": "./dist/hanabi check .",
+    "test": "./dist/hanabi test .",
+    "test:e2e": "node tests/e2e_hmr_test.mjs",
+    "dev:site": "./dist/hanabi dev site --port 3000",
+    "build:site:cf": "./dist/hanabi build site --target cloudflare",
+    "build:site:node": "./dist/hanabi build site --target node"
+  }
+}

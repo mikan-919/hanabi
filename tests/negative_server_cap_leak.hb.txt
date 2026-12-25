@@ -1,0 +1,17 @@
+// Negative compile-time fixture 3: Server-only capability inside client mount_island must fail static effect check.
+use hanabi::jsx -> *
+use hanabi::client -> *
+
+pub capability ServerVault {
+    fn read_master_secret() -> String with {}
+}
+
+fn main() {
+    mount_island('#app', { ctx ->
+        ctx.on('leak', { _ ->
+            let secret = ServerVault::read_master_secret()
+            put(secret)
+        })
+        { -> <div>{txt('leak attempt')}</div> }
+    })
+}
