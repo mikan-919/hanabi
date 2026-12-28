@@ -1,4 +1,4 @@
-// hanabi server_caps.mjs — Zero-dependency Server Capability Runtime Bridge (v0.2.0)
+// hanabi server_caps.mjs — Zero-dependency Server Capability Runtime Bridge (v0.2.1)
 // Powers WorkerEnv, CryptoClock (WebCrypto), OutboundHttp (fetch + AbortSignal.timeout),
 // and SqlDb (Cloudflare D1 `env.DB` + Node.js 24 `node:sqlite` DatabaseSync with HMR persistence).
 // Uses AsyncLocalStorage (dynamically loaded from `node:async_hooks` when available, with an

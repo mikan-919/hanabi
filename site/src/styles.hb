@@ -1,4 +1,4 @@
-// Official hanabi v0.2.0 website CSS — Warm editorial paper & sumi-ink specification sheet.
+// Official hanabi v0.2.1 website CSS — Warm editorial paper & sumi-ink specification sheet.
 // Strict anti-slop rules: zero dark neon, zero radial glows, zero backdrop-filter glass,
 // zero 999px glowing pills, zero gradient text headings, zero drop-shadow fluff.
 

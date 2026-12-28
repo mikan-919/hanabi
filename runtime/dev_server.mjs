@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// hanabi dev_server.mjs — Fullstack zero-dependency HMR dev server:
+// hanabi dev_server.mjs — Fullstack zero-dependency HMR dev server & composable HMR controller:
 // 1. <50ms incremental client rebuild + SSE `client-update` (stateful Signal & focus-preserving VNode HMR)
-// 2. Zero-downtime atomic server ESM hot-swap (`?v=<seq>`) without dropping TCP listener or node:sqlite state
-// 3. Non-crashing browser diagnostic overlay via SSE `compile-error` on refinement proof / syntax errors
+// 2. Zero-downtime atomic server ESM hot-swap (`?v=<seq>`) + SSE `server-update` live SSR DOM/head/<style> morphing
+// 3. Recursive `src/**/*.{hb,sql}` (+ optional `db/` & `migrations/` `.sql`) watching & hashing
+// 4. Live `public/` CSS & static asset watching with `css-update` zero-flash `<link rel="stylesheet">` hot-swap
+// 5. Non-crashing browser diagnostic overlay via SSE `compile-error` on refinement proof / syntax errors
+// 6. Composable `createHanabiHmrController` middleware for custom Node HTTP hosts
 
 import http from "node:http";
 import fs from "node:fs";
@@ -91,42 +94,205 @@ function ensureFrameworkLink(appDir, frameworkDir) {
   }
 }
 
-function hashDirectoryHb(srcDir) {
-  const h = crypto.createHash("sha256");
-  if (!fs.existsSync(srcDir)) return "";
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+const IGNORED_DIR_NAMES = new Set([".git", "dist", ".hanabi", "node_modules", ".wrangler"]);
+
+function isTrackedSourceFile(name) {
+  if (!name || name.startsWith(".")) return false;
+  if (name.endsWith("_test.hb")) return false;
+  return name.endsWith(".hb") || name.endsWith(".sql");
+}
+
+function hashDirectoryRecursive(baseDir, curDir, hash, { isSrcRoot = false, onlySql = false } = {}) {
+  if (!fs.existsSync(curDir)) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch (_) {
+    return;
+  }
   for (const ent of entries) {
-    if (ent.name === "hanabi" || ent.name.startsWith(".")) continue;
-    const full = path.join(srcDir, ent.name);
-    if (ent.isFile() && ent.name.endsWith(".hb")) {
-      h.update(ent.name);
-      h.update(fs.readFileSync(full));
+    if (ent.name.startsWith(".") || IGNORED_DIR_NAMES.has(ent.name)) continue;
+    if (isSrcRoot && ent.name === "hanabi") continue;
+    const full = path.join(curDir, ent.name);
+    let stat;
+    try {
+      const lstat = fs.lstatSync(full);
+      if (lstat.isSymbolicLink() && ent.name === "hanabi") continue;
+      stat = fs.statSync(full);
+    } catch (_) {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      hashDirectoryRecursive(baseDir, full, hash, { isSrcRoot: false, onlySql });
+    } else if (stat.isFile()) {
+      const matches = onlySql ? ent.name.endsWith(".sql") : isTrackedSourceFile(ent.name);
+      if (!matches) continue;
+      const rel = path.relative(baseDir, full).replace(/\\/g, "/");
+      hash.update(rel);
+      hash.update("\0");
+      try {
+        hash.update(fs.readFileSync(full));
+      } catch (_) {}
+      hash.update("\0");
+    }
+  }
+}
+
+export function hashSourceTree(appDir) {
+  const h = crypto.createHash("sha256");
+  const srcDir = path.join(appDir, "src");
+  hashDirectoryRecursive(appDir, srcDir, h, { isSrcRoot: true, onlySql: false });
+  for (const extraSqlDir of ["db", "migrations", "sql"]) {
+    const dir = path.join(appDir, extraSqlDir);
+    if (fs.existsSync(dir)) {
+      hashDirectoryRecursive(appDir, dir, h, { isSrcRoot: false, onlySql: true });
     }
   }
   return h.digest("hex");
 }
 
-export async function startDevServer(opts) {
-  const { appDir, port, host, hibanaBin, frameworkDir } = opts;
+export function snapshotPublicFiles(publicDir) {
+  const map = new Map();
+  function walk(curDir) {
+    if (!fs.existsSync(curDir)) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch (_) {
+      return;
+    }
+    for (const ent of entries) {
+      if (ent.name.startsWith(".")) continue;
+      const full = path.join(curDir, ent.name);
+      let stat;
+      try {
+        stat = fs.statSync(full);
+      } catch (_) {
+        continue;
+      }
+      if (stat.isDirectory()) {
+        walk(full);
+      } else if (stat.isFile()) {
+        const rel = "/" + path.relative(publicDir, full).replace(/\\/g, "/");
+        try {
+          const digest = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+          map.set(rel, digest);
+        } catch (_) {}
+      }
+    }
+  }
+  walk(publicDir);
+  return map;
+}
+
+function createRecursiveTreeWatcher(rootDir, { skipHanabiRoot = false } = {}, onEvent) {
+  const watchers = new Map();
+  let closed = false;
+
+  function shouldIgnoreRel(rel) {
+    if (!rel) return false;
+    const parts = rel.replace(/\\/g, "/").split("/");
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p) continue;
+      if (p.startsWith(".") || IGNORED_DIR_NAMES.has(p)) return true;
+      if (skipHanabiRoot && i === 0 && p === "hanabi") return true;
+    }
+    return false;
+  }
+
+  function attachFallbackPerDir(dir) {
+    if (closed || watchers.has(dir) || !fs.existsSync(dir)) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (_) {
+      return;
+    }
+    try {
+      const w = fs.watch(dir, (evt, filename) => {
+        if (closed) return;
+        const name = filename ? String(filename) : "";
+        const full = name ? path.join(dir, name) : dir;
+        const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+        if (shouldIgnoreRel(rel)) return;
+        try {
+          if (name && fs.existsSync(full) && fs.statSync(full).isDirectory()) {
+            attachFallbackPerDir(full);
+          }
+        } catch (_) {}
+        onEvent(evt, rel || name);
+      });
+      watchers.set(dir, w);
+    } catch (_) {
+      return;
+    }
+    for (const ent of entries) {
+      if (ent.name.startsWith(".") || IGNORED_DIR_NAMES.has(ent.name)) continue;
+      if (skipHanabiRoot && dir === rootDir && ent.name === "hanabi") continue;
+      const full = path.join(dir, ent.name);
+      try {
+        const lstat = fs.lstatSync(full);
+        if (lstat.isSymbolicLink() && ent.name === "hanabi") continue;
+        if (fs.statSync(full).isDirectory()) {
+          attachFallbackPerDir(full);
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (fs.existsSync(rootDir)) {
+    try {
+      const w = fs.watch(rootDir, { recursive: true }, (evt, filename) => {
+        if (closed) return;
+        const rel = filename ? String(filename).replace(/\\/g, "/") : "";
+        if (shouldIgnoreRel(rel)) return;
+        onEvent(evt, rel);
+      });
+      watchers.set(rootDir, w);
+    } catch (_) {
+      attachFallbackPerDir(rootDir);
+    }
+  }
+
+  return {
+    close() {
+      closed = true;
+      for (const w of watchers.values()) {
+        try {
+          w.close();
+        } catch (_) {}
+      }
+      watchers.clear();
+    },
+  };
+}
+
+export async function createHanabiHmrController(opts) {
+  const appDir = path.resolve(opts.appDir || ".");
+  const hibanaBin = opts.hibanaBin || process.env.HIBANA_BIN || "hibana";
+  const frameworkDir = path.resolve(opts.frameworkDir || process.env.HANABI_HOME || DEFAULT_FRAMEWORK_DIR);
+  const compileServer = opts.compileServer !== false;
+
   const srcDir = path.join(appDir, "src");
-  const publicDir = path.join(appDir, "public");
+  const publicDir = opts.publicDir ? path.resolve(opts.publicDir) : path.join(appDir, "public");
   const cacheDir = path.join(appDir, ".hanabi");
   fs.mkdirSync(cacheDir, { recursive: true });
 
   setHanabiDefaultAppDir(appDir);
   ensureFrameworkLink(appDir, frameworkDir);
 
-  const serverEntry = path.join(srcDir, "server.hb");
-  const clientEntry = path.join(srcDir, "client.hb");
+  const serverEntry = opts.serverEntry ? path.resolve(opts.serverEntry) : path.join(srcDir, "server.hb");
+  const clientEntry = opts.clientEntry ? path.resolve(opts.clientEntry) : path.join(srcDir, "client.hb");
   const browserRuntimeSrc = fs.readFileSync(path.join(frameworkDir, "runtime", "browser_dom.mjs"), "utf8");
 
-  if (!fs.existsSync(serverEntry)) {
+  if (compileServer && !fs.existsSync(serverEntry)) {
     throw new Error(`Missing server entry: ${serverEntry}`);
   }
 
   let seq = 0;
   let activeServerHandler = null;
-  let activeClientBundleJs = `${browserRuntimeSrc}\nwindow.__HANABI_DEV_HMR__ = true;\nconnectHanabiHmr();\n`;
+  let activeClientBundleJs = `${browserRuntimeSrc}\nglobalThis.__HANABI_DEV_HMR__ = true;\nconnectHanabiHmr();\n`;
   let lastCompileError = null;
   const sseClients = new Set();
 
@@ -141,19 +307,37 @@ export async function startDevServer(opts) {
     }
   }
 
+  function classifyChangedSource(changedFile) {
+    if (!changedFile || changedFile === "initial") {
+      return { isClientOnly: false, isServerOnly: false };
+    }
+    const norm = String(changedFile).replace(/\\/g, "/");
+    const relFromSrc = path.isAbsolute(norm)
+      ? path.relative(srcDir, norm).replace(/\\/g, "/")
+      : norm;
+
+    // Top-level src/client.hb affects only the browser Island bundle.
+    if (relFromSrc === "client.hb") {
+      return { isClientOnly: true, isServerOnly: false };
+    }
+    // Top-level src/server.hb or any .sql schema/query module affects only the server bundle
+    // (Client Islands never access SqlDb at compile time).
+    if (relFromSrc === "server.hb" || norm.endsWith(".sql")) {
+      return { isClientOnly: false, isServerOnly: true };
+    }
+    // Shared/UI modules (src/shared.hb, src/components.hb, src/styles.hb, src/ui/*.hb)
+    // recompile BOTH server SSR and client Island bundles in lockstep!
+    return { isClientOnly: false, isServerOnly: false };
+  }
+
   async function compileAndHotSwap({ changedFile = "initial" } = {}) {
     const nextSeq = ++seq;
     const t0 = performance.now();
-
-    const isClientOnly =
-      changedFile !== "initial" &&
-      path.basename(changedFile) === "client.hb";
-    const isServerOnly =
-      changedFile !== "initial" &&
-      path.basename(changedFile) === "server.hb";
+    const { isClientOnly, isServerOnly } = classifyChangedSource(changedFile);
 
     // 1. Compile client.hb if present and relevant
     let nextClientJs = activeClientBundleJs;
+    let clientRebuilt = false;
     if (fs.existsSync(clientEntry) && !isServerOnly) {
       const clientRawOut = path.join(cacheDir, `client.v${nextSeq}.raw.mjs`);
       const cRes = await runHibanaBuildJs(hibanaBin, clientEntry, clientRawOut);
@@ -178,10 +362,12 @@ export async function startDevServer(opts) {
         compiledClientCode,
         "connectHanabiHmr();",
       ].join("\n");
+      clientRebuilt = true;
     }
 
     // 2. Compile & hot-import server.hb if relevant (preserving live node:sqlite pool!)
-    if (!isClientOnly || activeServerHandler === null) {
+    let serverRebuilt = false;
+    if (compileServer && (!isClientOnly || activeServerHandler === null)) {
       const serverOut = path.join(cacheDir, `server.v${nextSeq}.mjs`);
       const sRes = await runHibanaBuildJs(hibanaBin, serverEntry, serverOut);
       if (!sRes.ok) {
@@ -209,6 +395,7 @@ export async function startDevServer(opts) {
       if (typeof capturedHandler === "function") {
         activeServerHandler = capturedHandler;
       }
+      serverRebuilt = true;
     }
 
     activeClientBundleJs = nextClientJs;
@@ -220,20 +407,25 @@ export async function startDevServer(opts) {
       broadcastSse("clear-error", { version: nextSeq });
     }
     if (changedFile !== "initial") {
-      if (!isServerOnly && fs.existsSync(clientEntry)) {
+      // Emit `server-update` BEFORE `client-update` so the browser's serialized HMR queue
+      // first morphs the outer SSR shell + `<head>` `<style>` tags (leaving mounted Island roots intact)
+      // and immediately follows up by hot-importing `/assets/client.mjs?v=<seq>` into those Islands!
+      if (serverRebuilt) {
+        broadcastSse("server-update", {
+          version: nextSeq,
+          elapsedMs: totalMs,
+          file: String(changedFile),
+        });
+      }
+      if (clientRebuilt) {
         broadcastSse("client-update", {
           version: nextSeq,
           elapsedMs: totalMs,
           clientUrl: `/assets/client.mjs?v=${nextSeq}`,
+          file: String(changedFile),
         });
       }
-      if (!isClientOnly) {
-        broadcastSse("server-update", {
-          version: nextSeq,
-          elapsedMs: totalMs,
-        });
-      }
-      console.log(`[hanabi dev] HMR v${nextSeq} (${path.basename(changedFile)}) rebuilt in ${totalMs}ms`);
+      console.log(`[hanabi dev] HMR v${nextSeq} (${changedFile}) rebuilt in ${totalMs}ms`);
     }
     return { ok: true, version: nextSeq, elapsedMs: totalMs };
   }
@@ -243,19 +435,20 @@ export async function startDevServer(opts) {
     throw new Error(`Initial compilation failed:\n${initialBuild.error.message}`);
   }
 
-  let lastSrcDigest = hashDirectoryHb(srcDir);
+  let lastSrcDigest = hashSourceTree(appDir);
+  let lastPublicMap = snapshotPublicFiles(publicDir);
   let debounceTimer = null;
   let pendingFile = "src";
   let buildInFlight = false;
-  let queuedRebuild = false;
+  let queuedFile = null;
 
   async function triggerRebuild(filename) {
-    const nextDigest = hashDirectoryHb(srcDir);
+    const nextDigest = hashSourceTree(appDir);
     if (nextDigest === lastSrcDigest) return;
     lastSrcDigest = nextDigest;
 
     if (buildInFlight) {
-      queuedRebuild = true;
+      queuedFile = filename || "src";
       return;
     }
     buildInFlight = true;
@@ -263,22 +456,211 @@ export async function startDevServer(opts) {
       await compileAndHotSwap({ changedFile: filename || "src" });
     } finally {
       buildInFlight = false;
-      if (queuedRebuild) {
-        queuedRebuild = false;
-        await compileAndHotSwap({ changedFile: filename || "src" });
+      if (queuedFile !== null) {
+        const nextQueued = queuedFile;
+        queuedFile = null;
+        await compileAndHotSwap({ changedFile: nextQueued });
       }
     }
   }
 
-  const watcher = fs.watch(srcDir, (_eventType, filename) => {
-    if (!filename || !String(filename).endsWith(".hb") || String(filename).endsWith("_test.hb")) {
-      return;
+  let publicDebounceTimer = null;
+  function checkPublicChanges() {
+    const nextMap = snapshotPublicFiles(publicDir);
+    const changedPaths = [];
+    for (const [urlPath, digest] of nextMap.entries()) {
+      if (lastPublicMap.get(urlPath) !== digest) {
+        changedPaths.push(urlPath);
+      }
     }
-    pendingFile = String(filename);
+    for (const oldPath of lastPublicMap.keys()) {
+      if (!nextMap.has(oldPath)) {
+        changedPaths.push(oldPath);
+      }
+    }
+    lastPublicMap = nextMap;
+    if (changedPaths.length === 0) return;
+
+    const cssChanges = changedPaths.filter((p) => p.toLowerCase().endsWith(".css"));
+    const otherChanges = changedPaths.filter((p) => !p.toLowerCase().endsWith(".css"));
+
+    for (const cssPath of cssChanges) {
+      const nextSeq = ++seq;
+      broadcastSse("css-update", {
+        version: nextSeq,
+        path: cssPath,
+      });
+      console.log(`[hanabi dev] CSS HMR v${nextSeq} (${cssPath})`);
+    }
+    if (otherChanges.length > 0) {
+      const nextSeq = ++seq;
+      broadcastSse("public-update", {
+        version: nextSeq,
+        paths: otherChanges,
+      });
+      console.log(`[hanabi dev] Asset HMR v${nextSeq} (${otherChanges.join(", ")})`);
+    }
+  }
+
+  const activeWatchers = [];
+
+  function scheduleSrcRebuild(relFile) {
+    if (!relFile) return;
+    const base = path.basename(relFile);
+    if (!isTrackedSourceFile(base)) return;
+    // If multiple files change inside one debounce window, promote to shared rebuild if different files touched
+    if (debounceTimer && pendingFile && pendingFile !== relFile) {
+      pendingFile = "src";
+    } else {
+      pendingFile = relFile;
+    }
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      triggerRebuild(pendingFile);
+      const target = pendingFile;
+      pendingFile = "src";
+      debounceTimer = null;
+      triggerRebuild(target);
     }, 20);
+  }
+
+  activeWatchers.push(
+    createRecursiveTreeWatcher(srcDir, { skipHanabiRoot: true }, (_evt, rel) => {
+      scheduleSrcRebuild(rel);
+    })
+  );
+
+  for (const extraSqlDir of ["db", "migrations", "sql"]) {
+    const dir = path.join(appDir, extraSqlDir);
+    if (fs.existsSync(dir)) {
+      activeWatchers.push(
+        createRecursiveTreeWatcher(dir, { skipHanabiRoot: false }, (_evt, rel) => {
+          if (rel && rel.endsWith(".sql")) {
+            scheduleSrcRebuild(`${extraSqlDir}/${rel}`);
+          }
+        })
+      );
+    }
+  }
+
+  let publicWatcherAttached = false;
+  function ensurePublicWatcher() {
+    if (publicWatcherAttached || !fs.existsSync(publicDir)) return;
+    publicWatcherAttached = true;
+    activeWatchers.push(
+      createRecursiveTreeWatcher(publicDir, { skipHanabiRoot: false }, () => {
+        if (publicDebounceTimer) clearTimeout(publicDebounceTimer);
+        publicDebounceTimer = setTimeout(() => {
+          publicDebounceTimer = null;
+          checkPublicChanges();
+        }, 20);
+      })
+    );
+  }
+  ensurePublicWatcher();
+
+  // Watch top-level appDir lightly in case `public/`, `db/`, or `migrations/` is created after `hanabi dev` starts
+  try {
+    const rootWatcher = fs.watch(appDir, (_evt, filename) => {
+      const name = filename ? String(filename) : "";
+      if (name === "public" && !publicWatcherAttached && fs.existsSync(publicDir)) {
+        ensurePublicWatcher();
+        checkPublicChanges();
+      }
+    });
+    activeWatchers.push({ close: () => rootWatcher.close() });
+  } catch (_) {}
+
+  function handleHmrAndAssets(req, res, parsedUrl = null) {
+    const reqHost = req.headers.host || "127.0.0.1";
+    const parsed = parsedUrl || new URL(req.url || "/", `http://${reqHost}`);
+
+    if (parsed.pathname === "/__hanabi_hmr") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+      });
+      res.write(`event: connected\ndata: ${JSON.stringify({ version: seq })}\n\n`);
+      if (lastCompileError) {
+        res.write(`event: compile-error\ndata: ${JSON.stringify(lastCompileError)}\n\n`);
+      }
+      sseClients.add(res);
+      req.on("close", () => sseClients.delete(res));
+      return true;
+    }
+
+    if (parsed.pathname === "/assets/client.mjs") {
+      const buf = Buffer.from(activeClientBundleJs, "utf8");
+      res.writeHead(200, {
+        "content-type": "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+        "content-length": buf.byteLength,
+      });
+      res.end(req.method === "HEAD" ? undefined : buf);
+      return true;
+    }
+
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      tryServeStaticFile(publicDir, parsed.pathname, res, {
+        cacheControl: "no-cache",
+        headOnly: req.method === "HEAD",
+      })
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function injectDevClientScript(bodyStr, contentType) {
+    if (contentType && contentType.includes("text/html") && !bodyStr.includes("/assets/client.mjs")) {
+      const scriptTag = '<script type="module" src="/assets/client.mjs"></script>';
+      if (bodyStr.includes("</body>")) {
+        return bodyStr.replace("</body>", `${scriptTag}</body>`);
+      }
+      return bodyStr + scriptTag;
+    }
+    return bodyStr;
+  }
+
+  function close() {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (publicDebounceTimer) clearTimeout(publicDebounceTimer);
+    for (const w of activeWatchers) {
+      try {
+        w.close();
+      } catch (_) {}
+    }
+    activeWatchers.length = 0;
+    for (const c of sseClients) {
+      try {
+        c.end();
+      } catch (_) {}
+    }
+    sseClients.clear();
+  }
+
+  return {
+    initialBuild,
+    getVersion: () => seq,
+    getServerHandler: () => activeServerHandler,
+    getClientBundleJs: () => activeClientBundleJs,
+    broadcastSse,
+    compileAndHotSwap,
+    handleHmrAndAssets,
+    injectDevClientScript,
+    close,
+  };
+}
+
+export async function startDevServer(opts) {
+  const { appDir, port, host, hibanaBin, frameworkDir } = opts;
+  const hmr = await createHanabiHmrController({
+    appDir,
+    hibanaBin,
+    frameworkDir,
+    compileServer: true,
   });
 
   const server = http.createServer(async (req, res) => {
@@ -286,36 +668,11 @@ export async function startDevServer(opts) {
       const reqHost = req.headers.host || `${host}:${port}`;
       const parsed = new URL(req.url || "/", `http://${reqHost}`);
 
-      if (parsed.pathname === "/__hanabi_hmr") {
-        res.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-        });
-        res.write(`event: connected\ndata: ${JSON.stringify({ version: seq })}\n\n`);
-        if (lastCompileError) {
-          res.write(`event: compile-error\ndata: ${JSON.stringify(lastCompileError)}\n\n`);
-        }
-        sseClients.add(res);
-        req.on("close", () => sseClients.delete(res));
+      if (hmr.handleHmrAndAssets(req, res, parsed)) {
         return;
       }
 
-      if (parsed.pathname === "/assets/client.mjs") {
-        const buf = Buffer.from(activeClientBundleJs, "utf8");
-        res.writeHead(200, {
-          "content-type": "text/javascript; charset=utf-8",
-          "cache-control": "no-store",
-          "content-length": buf.byteLength,
-        });
-        res.end(req.method === "HEAD" ? undefined : buf);
-        return;
-      }
-
-      if ((req.method === "GET" || req.method === "HEAD") && tryServeStaticFile(publicDir, parsed.pathname, res)) {
-        return;
-      }
-
+      const activeServerHandler = hmr.getServerHandler();
       if (typeof activeServerHandler !== "function") {
         res.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
         res.end("hanabi dev server has no active handler");
@@ -344,15 +701,10 @@ export async function startDevServer(opts) {
       );
 
       const { outHeaders, contentType } = buildNodeOutHeaders(rawRes.headers);
+      const bodyStr = hmr.injectDevClientScript(String(rawRes.body ?? ""), contentType);
 
-      let bodyStr = String(rawRes.body ?? "");
-      if (contentType.includes("text/html") && !bodyStr.includes("/assets/client.mjs")) {
-        const scriptTag = '<script type="module" src="/assets/client.mjs"></script>';
-        if (bodyStr.includes("</body>")) {
-          bodyStr = bodyStr.replace("</body>", `${scriptTag}</body>`);
-        } else {
-          bodyStr += scriptTag;
-        }
+      if (req.headers["x-hanabi-hmr"] === "1" && !outHeaders["cache-control"]) {
+        outHeaders["cache-control"] = "no-store";
       }
 
       const outBuf = Buffer.from(bodyStr, "utf8");
@@ -372,11 +724,7 @@ export async function startDevServer(opts) {
   });
 
   function shutdownCleanly() {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    try { watcher.close(); } catch (_) {}
-    for (const c of sseClients) {
-      try { c.end(); } catch (_) {}
-    }
+    hmr.close();
     closeAllHanabiSqliteConnections();
   }
 
@@ -395,11 +743,12 @@ export async function startDevServer(opts) {
       const addr = server.address();
       const actualPort = typeof addr === "object" && addr ? addr.port : port;
       console.log(
-        `[hanabi dev] ready on http://${host}:${actualPort} (compiled in ${initialBuild.elapsedMs}ms)`
+        `[hanabi dev] ready on http://${host}:${actualPort} (compiled in ${hmr.initialBuild.elapsedMs}ms)`
       );
       resolve({
         server,
         port: actualPort,
+        hmr,
         close: () =>
           new Promise((r) => {
             shutdownCleanly();

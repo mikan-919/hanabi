@@ -1,4 +1,4 @@
-// hanabi CLI (v0.2.0) — Written 100% in Hibana v0.4.1.
+// hanabi CLI (v0.2.1) — Written 100% in Hibana v0.6.3.
 // Commands:
 //   hanabi check [dir]
 //   hanabi test [dir]
@@ -49,7 +49,7 @@ struct MkdirOpts {
 }
 
 fn print_usage() {
-    println('hanabi 0.2.0 — Zero-dependency fullstack web + MCP framework in 100% Hibana')
+    println('hanabi 0.2.1 — Zero-dependency fullstack web + MCP framework in 100% Hibana')
     println('')
     println('Usage:')
     println('  hanabi check [dir]                          Static type + JSX + refinement proof check')
@@ -693,7 +693,7 @@ fn main() {
     if sub == '-h' || sub == '--help' || sub == 'help' {
         print_usage()
     } else if sub == '-V' || sub == '--version' || sub == 'version' {
-        println('hanabi 0.2.0')
+        println('hanabi 0.2.1')
     } else if sub == 'check' {
         let rc = cmd_check(args)
         if rc != 0 {

@@ -74,7 +74,7 @@ export function buildNodeOutHeaders(rawHeaders) {
   };
 }
 
-export function tryServeStaticFile(publicDir, urlPathname, res) {
+export function tryServeStaticFile(publicDir, urlPathname, res, opts = undefined) {
   if (!publicDir || !urlPathname || urlPathname === "/") return false;
   let decodedPath = urlPathname;
   try {
@@ -91,12 +91,22 @@ export function tryServeStaticFile(publicDir, urlPathname, res) {
     const stat = fs.statSync(candidate);
     if (!stat.isFile()) return false;
     const data = fs.readFileSync(candidate);
+    const cacheControl =
+      opts && typeof opts.cacheControl === "string"
+        ? opts.cacheControl
+        : decodedPath.startsWith("/assets/")
+          ? "public, max-age=3600"
+          : "public, max-age=300";
     res.writeHead(200, {
       "content-type": guessMimeType(candidate),
       "content-length": data.byteLength,
-      "cache-control": decodedPath.startsWith("/assets/") ? "public, max-age=3600" : "public, max-age=300",
+      "cache-control": cacheControl,
     });
-    res.end(data);
+    if (opts && opts.headOnly) {
+      res.end();
+    } else {
+      res.end(data);
+    }
     return true;
   } catch (_) {
     return false;

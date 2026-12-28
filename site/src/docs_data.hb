@@ -25,21 +25,21 @@ pub fn all_doc_chapters() -> Vec<DocChapter> with {} {
             slug: 'getting-started',
             order: 1,
             title: 'Getting Started',
-            subtitle: 'Install Hibana v0.4.1 & hanabi v0.2.0, scaffold a zero-node_modules fullstack web + MCP project, and run stateful HMR in seconds.',
-            subtitle_ja: 'Hibana v0.4.1 と hanabi v0.2.0 CLI を導入し、外部 npm 依存ゼロのフルスタック Web + MCP 開発と状態保持 HMR を即座に開始します。',
+            subtitle: 'Install Hibana v0.6.3 & hanabi v0.2.1, scaffold a zero-node_modules fullstack web + MCP project, and run stateful HMR in seconds.',
+            subtitle_ja: 'Hibana v0.6.3 と hanabi v0.2.1 CLI を導入し、外部 npm 依存ゼロのフルスタック Web + MCP 開発と状態保持 HMR を即座に開始します。',
             sections: [
                 DocSection {
-                    heading: '1. Install Hibana v0.4.1 & hanabi v0.2.0 CLI',
+                    heading: '1. Install Hibana v0.6.3 & hanabi v0.2.1 CLI',
                     prose: 'hanabi compiles 100% Hibana (.hb) sources directly into standalone Node.js 24 ESM or Cloudflare Module Workers without Vite, Webpack, esbuild, or npm packages.',
                     prose_ja: 'hanabi は 100% Hibana (.hb) で記述されており、バンドラや node_modules を一切介さずに Node.js 24 ESM や Cloudflare Workers バンドルを直接出力します。',
                     code: [
-                        '# Install Hibana v0.4.1 compiler (zero-dependency pure Rust)',
+                        '# Install Hibana v0.6.3 compiler (zero-dependency pure Rust)',
                         'curl -fsSL https://raw.githubusercontent.com/mikan-919/hibana/main/install.sh | sh',
                         '',
-                        '# Build & install hanabi v0.2.0 CLI to ~/.local/bin/hanabi',
+                        '# Build & install hanabi v0.2.1 CLI to ~/.local/bin/hanabi',
                         'git clone https://github.com/mikan-919/hanabi.git',
                         'cd hanabi && hibana build.hb && cp dist/hanabi ~/.local/bin/hanabi',
-                        'hanabi --version   # -> hanabi 0.2.0',
+                        'hanabi --version   # -> hanabi 0.2.1',
                     ].join_str('\n'),
                 },
                 DocSection {
@@ -53,7 +53,7 @@ pub fn all_doc_chapters() -> Vec<DocChapter> with {} {
                         '    with SqlDb, OutboundHttp, CryptoClock, WorkerEnv, Async',
                         '{',
                         '    // Same handler runs on Cloudflare Workers D1, Node 24 SQLite, and 0ms tests',
-                        '    Response::text(200, \'hanabi v0.2.0 ready\')',
+                        '    Response::text(200, \'hanabi v0.2.1 ready\')',
                         '}',
                         '',
                         'fn main() {',
@@ -67,8 +67,8 @@ pub fn all_doc_chapters() -> Vec<DocChapter> with {} {
             slug: 'jsx-and-signals',
             order: 2,
             title: 'Hygienic JSX, SSR & Signals',
-            subtitle: 'Compile-time tag-checked JSX macros powered by Hibana v0.4.1 Atom rules, automatic XSS-escaped SSR, and pure-.hb VNode reconciliation.',
-            subtitle_ja: 'Hibana v0.4.1 の Atom 構文カテゴリによる衛生 JSX マクロ、自動 XSS 防御 SSR、そして純 Hibana 仮想 DOM 差分パッチ。',
+            subtitle: 'Compile-time tag-checked JSX macros powered by Hibana v0.6.3 Atom rules, automatic XSS-escaped SSR, and pure-.hb VNode reconciliation.',
+            subtitle_ja: 'Hibana v0.6.3 の Atom 構文カテゴリによる衛生 JSX マクロ、自動 XSS 防御 SSR、そして純 Hibana 仮想 DOM 差分パッチ。',
             sections: [
                 DocSection {
                     heading: '1. Zero-Runtime Hygienic JSX & Fragments',
@@ -251,8 +251,8 @@ pub fn all_doc_chapters() -> Vec<DocChapter> with {} {
                         '',
                         'handle_mcp_http(req, McpServerInfo {',
                         '    name: \'hanabi-docs-mcp\',',
-                        '    version: \'0.2.0\',',
-                        '    instructions: Some(\'Query hanabi v0.2.0 docs.\'),',
+                        '    version: \'0.2.1\',',
+                        '    instructions: Some(\'Query hanabi v0.2.1 docs.\'),',
                         '}, tools, { name, args, _raw_req ->',
                         '    Ok(McpToolResult::ok(\'matched documentation...\'))',
                         '})',
@@ -358,7 +358,7 @@ pub fn find_doc_chapter(slug: String) -> Option<DocChapter> with {} {
 
 pub fn render_chapter_markdown(ch: DocChapter) -> String with {} {
     let mut lines: Vec<String> = [
-        `# {ch.title} (hanabi v0.2.0 — Chapter 0{ch.order})`,
+        `# {ch.title} (hanabi v0.2.1 — Chapter 0{ch.order})`,
         '',
         `> Slug: \`/docs/{ch.slug}\` | Markdown: \`/docs/{ch.slug}.md\` | MCP: \`POST /mcp\``,
         '',
@@ -386,9 +386,9 @@ pub fn render_chapter_markdown(ch: DocChapter) -> String with {} {
 pub fn render_docs_overview_markdown() -> String with {} {
     let chapters = all_doc_chapters()
     let mut lines: Vec<String> = [
-        '# hanabi v0.2.0 — Technical Specification & Documentation Index',
+        '# hanabi v0.2.1 — Technical Specification & Documentation Index',
         '',
-        'Zero-dependency fullstack web + MCP framework written 100% in Hibana v0.4.1 (0 `node_modules`).',
+        'Zero-dependency fullstack web + MCP framework written 100% in Hibana v0.6.3 (0 `node_modules`).',
         'Runs on Cloudflare Workers (with D1 & WebCrypto) and Node.js 24 (`node:sqlite`).',
         '',
         '## Agent Surfaces',

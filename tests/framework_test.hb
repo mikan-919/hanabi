@@ -1,4 +1,4 @@
-// Comprehensive 100% Hibana unit + 0ms fullstack integration test suite for hanabi v0.2.0 core.
+// Comprehensive 100% Hibana unit + 0ms fullstack integration test suite for hanabi v0.2.1 core.
 
 use std -> *
 use hanabi::jsx -> *
@@ -550,7 +550,7 @@ test 'Track 3 & 4: SqlDb typed row accessors / batch mocking & Streamable HTTP M
 
     let info = McpServerInfo {
         name: 'steerk-test-mcp',
-        version: '0.2.0',
+        version: '0.2.1',
         instructions: Some('Test MCP instructions'),
     }
     let tools = [
