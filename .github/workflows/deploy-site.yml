@@ -27,10 +27,10 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install Hibana v0.4.1 & Build `hanabi` CLI
+      - name: Install Hibana v0.6.3 & Build `hanabi` CLI
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/mikan-919/hibana/main/install.sh | HIBANA_VERSION=v0.4.1 sh
+          curl -fsSL https://raw.githubusercontent.com/mikan-919/hibana/main/install.sh | HIBANA_VERSION=v0.6.3 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/hibana" build.hb
           cp dist/hanabi "$HOME/.local/bin/hanabi"
@@ -101,7 +101,7 @@ jobs:
             {}
           );
           assert.equal(badRpc.status, 400);
-          console.log("[smoke-test] Worker v0.2.0 default.fetch() verified: SSR (200), Markdown (200), MCP (200), assets (200), POST /api/validate-task (200 & 400).");
+          console.log("[smoke-test] Worker v0.2.1 default.fetch() verified: SSR (200), Markdown (200), MCP (200), assets (200), POST /api/validate-task (200 & 400).");
           EOF
 
       - name: Check Cloudflare Secrets Availability
