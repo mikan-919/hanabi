@@ -1,4 +1,4 @@
-// Official `hanabi v0.2.0` Specification, Agent Markdown, Streamable HTTP MCP & Edge Playground Server (`site/src/server.hb`).
+// Official `hanabi v0.2.1` Specification, Agent Markdown, Streamable HTTP MCP & Edge Playground Server (`site/src/server.hb`).
 
 use std -> *
 use hanabi::json -> *
@@ -59,9 +59,9 @@ pub fn site_router() -> Router<SiteRoute> with {} {
 pub fn site_mcp_info() -> McpServerInfo with {} {
     McpServerInfo {
         name: 'hanabi-docs-mcp',
-        version: '0.2.0',
+        version: '0.2.1',
         instructions: Some(
-            'Query official hanabi v0.2.0 framework documentation (SqlDb D1/node:sqlite, CryptoClock, Cookie, OutboundHttp, Agent Markdown, Streamable HTTP MCP, JSX, and Refinement RPC).',
+            'Query official hanabi v0.2.1 framework documentation (SqlDb D1/node:sqlite, CryptoClock, Cookie, OutboundHttp, Agent Markdown, Streamable HTTP MCP, JSX, and Refinement RPC).',
         ),
     }
 }
@@ -70,7 +70,7 @@ pub fn site_mcp_tools() -> Vec<McpToolDef> with {} {
     [
         McpToolDef {
             name: 'list_hanabi_docs',
-            description: 'List all hanabi v0.2.0 documentation chapters with chapter numbers, slugs, summaries, and Markdown paths.',
+            description: 'List all hanabi v0.2.1 documentation chapters with chapter numbers, slugs, summaries, and Markdown paths.',
             input_schema: json_obj([
                 kv('type', json_str('object')),
                 kv('properties', json_obj([])),
@@ -80,7 +80,7 @@ pub fn site_mcp_tools() -> Vec<McpToolDef> with {} {
         },
         McpToolDef {
             name: 'search_hanabi_docs',
-            description: 'Search hanabi v0.2.0 documentation chapters and Hibana (.hb) code examples by keyword or slug (e.g. SqlDb, D1, Cookie, CryptoClock, OutboundHttp, MCP, markdown).',
+            description: 'Search hanabi v0.2.1 documentation chapters and Hibana (.hb) code examples by keyword or slug (e.g. SqlDb, D1, Cookie, CryptoClock, OutboundHttp, MCP, markdown).',
             input_schema: json_obj([
                 kv('type', json_str('object')),
                 kv(
@@ -116,7 +116,7 @@ fn execute_site_mcp_tool(tool_name: String, args: Json, _req: Request) -> Result
         }
         let matches = search_doc_chapters(q)
         if matches.len() == 0 {
-            return Ok(McpToolResult::ok(`No hanabi v0.2.0 chapters matched query '{q}'.`))
+            return Ok(McpToolResult::ok(`No hanabi v0.2.1 chapters matched query '{q}'.`))
         }
         let rendered = matches.map(render_chapter_markdown).join_str('\n\n')
         return Ok(McpToolResult::ok(rendered))
@@ -238,7 +238,7 @@ pub fn handle_site(
                             Response::html(
                                 200,
                                 wrap_site_document(
-                                    'hanabi v0.2.0 — Zero-Dependency Fullstack Web & MCP Framework in 100% Hibana',
+                                    'hanabi v0.2.1 — Zero-Dependency Fullstack Web & MCP Framework in 100% Hibana',
                                     'Hygienic JSX, refinement-proved RPC (100..=599), unified Cloudflare D1 / node:sqlite, WebCrypto signed cookies, Agent Markdown, and Streamable HTTP MCP.',
                                     'home',
                                     rt,
@@ -266,7 +266,7 @@ pub fn handle_site(
                                 Response::html(
                                     200,
                                     wrap_site_document(
-                                        `${ch.title} · hanabi v0.2.0 Manual`,
+                                        `${ch.title} · hanabi v0.2.1 Manual`,
                                         ch.subtitle,
                                         'docs',
                                         rt,
@@ -277,13 +277,13 @@ pub fn handle_site(
                             None -> if as_md {
                                 Response::markdown(
                                     404,
-                                    `# 404 Not Found\n\nNo hanabi v0.2.0 manual chapter matched \`{r.path}\`.\n`,
+                                    `# 404 Not Found\n\nNo hanabi v0.2.1 manual chapter matched \`{r.path}\`.\n`,
                                 )
                             } else {
                                 Response::html(
                                     404,
                                     wrap_site_document(
-                                        '404 Not Found · hanabi v0.2.0 Manual',
+                                        '404 Not Found · hanabi v0.2.1 Manual',
                                         'Requested documentation chapter was not found.',
                                         'docs',
                                         rt,
@@ -296,7 +296,7 @@ pub fn handle_site(
                     SiteRoute::Playground -> Response::html(
                         200,
                         wrap_site_document(
-                            'RPC & Signal<T> Verification Lab · hanabi v0.2.0',
+                            'RPC & Signal<T> Verification Lab · hanabi v0.2.1',
                             'Interactive refinement-typed RPC validator and pure-Hibana Signal<T> VNode reconciler lab.',
                             'playground',
                             rt,
@@ -314,8 +314,8 @@ pub fn handle_site(
                         json_obj([
                             kv('ok', json_bool(true)),
                             kv('framework', json_str('hanabi')),
-                            kv('version', json_str('0.2.0')),
-                            kv('language', json_str('hibana-0.4.1')),
+                            kv('version', json_str('0.2.1')),
+                            kv('language', json_str('hibana-0.6.3')),
                             kv('zero_node_modules', json_bool(true)),
                             kv('runtime', json_str(rt)),
                             kv('docs_chapters', json_int(all_doc_chapters().len())),
@@ -330,7 +330,7 @@ pub fn handle_site(
                             json_obj([
                                 kv('ok', json_bool(true)),
                                 kv('status', json_int(200)),
-                                kv('prover', json_str('hibana-lia-refinement-v0.4.1')),
+                                kv('prover', json_str('hibana-lia-refinement-v0.6.3')),
                                 kv('runtime', json_str(rt)),
                                 kv('validated', validated_task_to_json(valid_task)),
                             ]),
@@ -356,7 +356,7 @@ pub fn handle_site(
                 Response::html(
                     404,
                     wrap_site_document(
-                        '404 Not Found · hanabi v0.2.0',
+                        '404 Not Found · hanabi v0.2.1',
                         'Page not found.',
                         '',
                         rt,

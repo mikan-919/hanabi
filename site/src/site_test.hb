@@ -1,4 +1,4 @@
-// 0ms zero-port fullstack E2E tests for the official `hanabi v0.2.0` website (`site/`).
+// 0ms zero-port fullstack E2E tests for the official `hanabi v0.2.1` website (`site/`).
 
 use std -> *
 use hanabi::json -> *
@@ -9,7 +9,7 @@ use hanabi::fetch_out -> *
 use hanabi::db -> *
 use server -> { handle_site }
 
-test 'Official site v0.2.0 SSR (anti-slop editorial design), Agent Markdown negotiation, MCP, and mocked D1 in 0ms' {
+test 'Official site v0.2.1 SSR (anti-slop editorial design), Agent Markdown negotiation, MCP, and mocked D1 in 0ms' {
     let notes_store: Ref<Vec<SqlRow>> = Ref::new([])
 
     with
@@ -96,7 +96,7 @@ test 'Official site v0.2.0 SSR (anti-slop editorial design), Agent Markdown nego
         assert_eq(home_md.header_value('content-type').unwrap_or(''), 'text/markdown; charset=utf-8')
         assert_eq(home_md.header_value('vary').unwrap_or(''), 'Accept')
         assert(home_md.header_value('x-markdown-tokens').is_some())
-        assert(home_md.body.contains('# hanabi v0.2.0'))
+        assert(home_md.body.contains('# hanabi v0.2.1'))
 
         // 3. All 8 documentation chapters render 200 OK in HTML and in Markdown (.md & Accept)
         let slugs = [
@@ -133,7 +133,7 @@ test 'Official site v0.2.0 SSR (anti-slop editorial design), Agent Markdown nego
         assert_eq(missing_md.status, 404)
         assert_eq(missing_md.header_value('content-type').unwrap_or(''), 'text/markdown; charset=utf-8')
 
-        // 5. Interactive Playground SSR page & /api/health v0.2.0 metadata
+        // 5. Interactive Playground SSR page & /api/health v0.2.1 metadata
         let play = handle_site(Request::get('/playground'))
         assert_eq(play.status, 200)
         assert(play.body.contains('island-rpc-lab'))
@@ -143,7 +143,7 @@ test 'Official site v0.2.0 SSR (anti-slop editorial design), Agent Markdown nego
         assert_eq(health.status, 200)
         let h_json = Json::parse(health.body).unwrap()
         assert_eq(get_field(h_json, 'framework').unwrap(), json_str('hanabi'))
-        assert_eq(get_field(h_json, 'version').unwrap(), json_str('0.2.0'))
+        assert_eq(get_field(h_json, 'version').unwrap(), json_str('0.2.1'))
         assert_eq(get_field(h_json, 'zero_node_modules').unwrap(), json_bool(true))
         assert_eq(get_field(h_json, 'docs_chapters').unwrap(), json_int(8))
 

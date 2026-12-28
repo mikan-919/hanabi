@@ -1,4 +1,4 @@
-// Reusable JSX SSR layout & editorial specification components for `site/` (hanabi v0.2.0).
+// Reusable JSX SSR layout & editorial specification components for `site/` (hanabi v0.2.1).
 
 use std -> *
 use hanabi::jsx -> *
@@ -15,7 +15,7 @@ pub fn render_navbar(active_nav: String) -> VNode with {} {
             <a href='/' class='brand'>
                 <span class='brand-stamp'>{txt('花')}</span>
                 <span>{txt('hanabi')}</span>
-                <span class='brand-ver'>{txt('v0.2.0')}</span>
+                <span class='brand-ver'>{txt('v0.2.1')}</span>
             </a>
             <nav class='nav-links' aria_label='Primary'>
                 <a href='/' class={cls_home}>{txt('Specification')}</a>
@@ -33,8 +33,8 @@ pub fn render_navbar(active_nav: String) -> VNode with {} {
 pub fn render_meta_strip(runtime_label: String) -> VNode with {} {
     let strip = <div class='container'>
         <div class='meta-strip'>
-            <span class='meta-item'><span class='meta-accent'>{txt('SPEC-HB-0.2.0')}</span></span>
-            <span class='meta-item'><strong>{txt('COMPILER:')}</strong>{txt(' Hibana v0.4.1')}</span>
+            <span class='meta-item'><span class='meta-accent'>{txt('SPEC-HB-0.2.1')}</span></span>
+            <span class='meta-item'><strong>{txt('COMPILER:')}</strong>{txt(' Hibana v0.6.3')}</span>
             <span class='meta-item'><strong>{txt('EXTERNAL DEPS:')}</strong>{txt(' 0 node_modules')}</span>
             <span class='meta-item'><strong>{txt('SQL:')}</strong>{txt(' Cloudflare D1 / node:sqlite')}</span>
             <span class='meta-item'><strong>{txt('AGENT:')}</strong>{txt(' Accept: text/markdown · POST /mcp')}</span>
@@ -47,7 +47,7 @@ pub fn render_meta_strip(runtime_label: String) -> VNode with {} {
 pub fn render_footer(runtime_label: String) -> VNode with {} {
     let foot = <footer class='footer'>
         <div class='container footer-inner'>
-            <span>{txt('hanabi v0.2.0 — 100% Hibana v0.4.1 · 0 external npm dependencies')}</span>
+            <span>{txt('hanabi v0.2.1 — 100% Hibana v0.6.3 · 0 external npm dependencies')}</span>
             <span>{txt(`Active runtime: {runtime_label} · Markdown & MCP 2025-06-18 enabled`)}</span>
         </div>
     </footer>
@@ -136,19 +136,19 @@ pub fn render_home_page() -> VNode with {} {
     let page = <main class='container'>
         <section class='hero-sheet'>
             <div>
-                <div class='spec-kicker'>{txt('TECHNICAL SPECIFICATION · HANABI v0.2.0')}</div>
+                <div class='spec-kicker'>{txt('TECHNICAL SPECIFICATION · HANABI v0.2.1')}</div>
                 <h1 class='hero-title'>
                     {txt('Fullstack Web & MCP Systems, ')}
                     <span class='hero-accent'>{txt('Proved at Compile Time.')}</span>
                 </h1>
                 <p class='hero-sub'>
-                    {txt('hanabi v0.2.0 is a zero-dependency fullstack web and Streamable HTTP MCP framework written 100% in Hibana — uniting hygienic JSX, LIA refinement-proved HTTP (100..=599), unified Cloudflare D1 / node:sqlite persistence, WebCrypto signed cookies, and content-negotiated Agent Markdown.')}
+                    {txt('hanabi v0.2.1 is a zero-dependency fullstack web and Streamable HTTP MCP framework written 100% in Hibana — uniting hygienic JSX, LIA refinement-proved HTTP (100..=599), unified Cloudflare D1 / node:sqlite persistence, WebCrypto signed cookies, and content-negotiated Agent Markdown.')}
                 </p>
                 <p class='hero-sub-ja'>
-                    {txt('火花（Hibana v0.4.1）で記述された外部 node_modules 完全ゼロのフルスタック Web + MCP フレームワーク。Cloudflare Workers (D1) と Node.js 24 (node:sqlite) の双方で単一コードベースのまま稼働します。')}
+                    {txt('火花（Hibana v0.6.3）で記述された外部 node_modules 完全ゼロのフルスタック Web + MCP フレームワーク。Cloudflare Workers (D1) と Node.js 24 (node:sqlite) の双方で単一コードベースのまま稼働します。')}
                 </p>
                 <div class='cta-row'>
-                    <a href='/docs/getting-started' class='btn btn-primary'>{txt('Read v0.2.0 Manual')}</a>
+                    <a href='/docs/getting-started' class='btn btn-primary'>{txt('Read v0.2.1 Manual')}</a>
                     <a href='/playground' class='btn'>{txt('Open RPC & Signal Lab')}</a>
                     <a href='/docs/markdown-and-mcp.md' class='btn'>{txt('Inspect Raw .md')}</a>
                 </div>
@@ -163,10 +163,10 @@ pub fn render_home_page() -> VNode with {} {
                 </div>
             </div>
 
-            <aside class='ledger-box' aria_label='hanabi v0.2.0 System Specification Sheet'>
+            <aside class='ledger-box' aria_label='hanabi v0.2.1 System Specification Sheet'>
                 <div class='ledger-head'>
                     <span>{txt('ARCHITECTURAL LEDGER')}</span>
-                    <span>{txt('REV 0.2.0')}</span>
+                    <span>{txt('REV 0.2.1')}</span>
                 </div>
                 <div class='ledger-row'>
                     <span class='ledger-key'>{txt('Dependencies')}</span>
@@ -224,7 +224,7 @@ pub fn render_home_page() -> VNode with {} {
 
         <div class='section-head'>
             <div>
-                <h2>{txt('v0.2.0 Specification & Capability Architecture')}</h2>
+                <h2>{txt('v0.2.1 Specification & Capability Architecture')}</h2>
                 <p>{txt('Two-column architectural digest — every module below is live on this server and testable in 0ms.')}</p>
             </div>
             <span class='card-tag'>{txt('15 PURE .HB MODULES')}</span>
@@ -309,7 +309,7 @@ pub fn render_doc_page(chapter: DocChapter) -> VNode with {} {
 
     let layout = <main class='container docs-layout'>
         <aside class='docs-sidebar'>
-            <div class='sidebar-title'>{txt('hanabi v0.2.0 Manual')}</div>
+            <div class='sidebar-title'>{txt('hanabi v0.2.1 Manual')}</div>
             {nav_items}
         </aside>
         <article class='docs-article'>
@@ -352,7 +352,7 @@ pub fn render_playground_page() -> VNode with {} {
             </section>
 
             <section class='card'>
-                <span class='card-tag'>{txt('ISLAND 02 · SIGNAL<T> & V0.2.0 CAPABILITY MATRIX')}</span>
+                <span class='card-tag'>{txt('ISLAND 02 · SIGNAL<T> & V0.2.1 CAPABILITY MATRIX')}</span>
                 <h3>{txt('Stateful Signal Counter & Module Inventory Filter')}</h3>
                 <p>{txt('Powered by use_signal + pure-.hb diff_vnodes. Filter across Compile-Time, Server-Cap, Agent, and Edge guarantees.')}</p>
                 <div id='island-signal-lab'>
@@ -375,7 +375,7 @@ pub fn render_not_found_page(missing_path: String) -> VNode with {} {
         </div>
         <div class='cta-row'>
             <a href='/' class='btn btn-primary'>{txt('Return to Specification')}</a>
-            <a href='/docs/getting-started' class='btn'>{txt('Browse v0.2.0 Manual')}</a>
+            <a href='/docs/getting-started' class='btn'>{txt('Browse v0.2.1 Manual')}</a>
             <a href='/playground' class='btn'>{txt('Open RPC Lab')}</a>
         </div>
     </main>

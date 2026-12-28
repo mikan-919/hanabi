@@ -3,7 +3,7 @@
 //   1. `#island-copy-cmd`     (Specification command copy button)
 //   2. `#island-home-counter` (Homepage quick Signal<int> counter)
 //   3. `#island-rpc-lab`      (Playground live refinement pre-check + Edge `/api/validate-task` 200/400 inspector)
-//   4. `#island-signal-lab`   (Playground Signal<T> step counter & v0.2.0 capability matrix filter)
+//   4. `#island-signal-lab`   (Playground Signal<T> step counter & v0.2.1 capability matrix filter)
 
 use std -> *
 use hanabi::jsx -> *
@@ -172,7 +172,7 @@ fn render_signal_lab(count: int, filter_layer: String, query: String) -> VNode {
         </div>
 
         <div class='field-row'>
-            <input class='input' value={query} oninput={on_input('set_query')} placeholder='Filter v0.2.0 modules (e.g. SqlDb, D1, HMAC, MCP, markdown)...' />
+            <input class='input' value={query} oninput={on_input('set_query')} placeholder='Filter v0.2.1 modules (e.g. SqlDb, D1, HMAC, MCP, markdown)...' />
         </div>
 
         <div class='btn-group'>
@@ -244,7 +244,7 @@ fn main() {
     })
 
     mount_island('#island-rpc-lab', { ctx ->
-            let title = ctx.signal('title', 'Deploy hanabi v0.2.0 Worker + D1')
+            let title = ctx.signal('title', 'Deploy hanabi v0.2.1 Worker + D1')
         let prio_str = ctx.signal('prio_str', '5')
         let tag = ctx.signal('tag', 'cloudflare-d1')
         let last_status = ctx.signal('last_status', 0)
@@ -271,8 +271,8 @@ fn main() {
         ctx.on('inject_valid_preset', { _ ->
                 title.set('Verify zero-node_modules Worker + D1 + MCP')
             prio_str.set('5')
-            tag.set('v0.2.0')
-            let raw = build_candidate_json('Verify zero-node_modules Worker + D1 + MCP', '5', 'v0.2.0')
+            tag.set('v0.2.1')
+            let raw = build_candidate_json('Verify zero-node_modules Worker + D1 + MCP', '5', 'v0.2.1')
             execute_rpc_validation(raw, last_status, latency, rpc_output)
         })
 

@@ -2,7 +2,7 @@
 // Real-process fullstack HTTP, SSE HMR, compile-error overlay, DOM patching,
 // Node 24 `node:sqlite` + HMR DB persistence + batch rollback, WebCrypto HMAC + multi-Set-Cookie,
 // OutboundHttp OAuth2, AsyncLocalStorage concurrency isolation, Cloudflare Workers + D1 + Markdown + MCP bundle,
-// and `hanabi new` E2E verification suite for `hanabi v0.2.0`.
+// and `hanabi new` E2E verification suite for `hanabi v0.2.1`.
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -303,10 +303,60 @@ async function testLiveHmrDevServer() {
     fs.writeFileSync(serverHbPath, fixedServerHb, "utf8");
 
     await sse.waitFor("clear-error");
-    await sse.waitFor("server-update");
+    const serverEvt3 = await sse.waitFor("server-update");
 
     const swappedHtml = await (await fetch(`${baseUrl}/`)).text();
     assert.ok(swappedHtml.includes("Hot-Swapped Mission Queue v3"));
+
+    // 2b. Verify recursive nested `src/ui/badge.hb` watching + shared server & client hot-swap
+    fs.mkdirSync(path.join(appDir, "src", "ui"), { recursive: true });
+    fs.writeFileSync(
+      path.join(appDir, "src", "ui", "badge.hb"),
+      "use std -> *\npub fn ui_badge_label() -> String with {} { 'Nested UI v1' }\n",
+      "utf8"
+    );
+    const serverWithNestedUi = fixedServerHb
+      .replace("use std -> *", "use std -> *\nuse ui::badge -> { ui_badge_label }")
+      .replace("txt('Hot-Swapped Mission Queue v3')", "txt(ui_badge_label())");
+    fs.writeFileSync(serverHbPath, serverWithNestedUi, "utf8");
+    const nestedBuild1 = await sse.waitFor(
+      "server-update",
+      8000,
+      (e) => e.data && e.data.version > serverEvt3.data.version
+    );
+    const nestedHtml1 = await (await fetch(`${baseUrl}/`)).text();
+    assert.ok(nestedHtml1.includes("Nested UI v1"), `SSR must render nested src/ui/badge.hb v1, got: ${nestedHtml1}`);
+
+    // Edit ONLY nested `src/ui/badge.hb` -> must trigger recursive HMR rebuild for BOTH server-update and client-update!
+    const prevVer = nestedBuild1.data.version;
+    fs.writeFileSync(
+      path.join(appDir, "src", "ui", "badge.hb"),
+      "use std -> *\npub fn ui_badge_label() -> String with {} { 'Nested Subdir HMR v2!' }\n",
+      "utf8"
+    );
+    const nestedSrvEvt = await sse.waitFor("server-update", 8000, (e) => e.data && e.data.version > prevVer);
+    await sse.waitFor("client-update", 8000, (e) => e.data && e.data.version === nestedSrvEvt.data.version);
+    const nestedHtml2 = await (await fetch(`${baseUrl}/`)).text();
+    assert.ok(nestedHtml2.includes("Nested Subdir HMR v2!"), "Editing nested src/ui/badge.hb must hot-swap SSR output");
+
+    // 2c. Verify `public/theme.css` live creation & modification broadcasts `css-update` + serves with Cache-Control: no-cache
+    fs.mkdirSync(path.join(appDir, "public"), { recursive: true });
+    const cssPath = path.join(appDir, "public", "theme.css");
+    fs.writeFileSync(cssPath, "body { --accent: #c43c29; }\n", "utf8");
+    const cssEvt1 = await sse.waitFor("css-update", 8000, (e) => e.data && e.data.path === "/theme.css");
+    const cssRes1 = await fetch(`${baseUrl}/theme.css?__hb_hmr=${cssEvt1.data.version}`);
+    assert.equal(cssRes1.status, 200);
+    assert.equal(cssRes1.headers.get("cache-control"), "no-cache");
+    assert.ok((await cssRes1.text()).includes("#c43c29"));
+
+    fs.writeFileSync(cssPath, "body { --accent: #1d4ed8; }\n", "utf8");
+    const cssEvt2 = await sse.waitFor(
+      "css-update",
+      8000,
+      (e) => e.data && e.data.path === "/theme.css" && e.data.version > cssEvt1.data.version
+    );
+    const cssRes2 = await fetch(`${baseUrl}/theme.css?__hb_hmr=${cssEvt2.data.version}`);
+    assert.ok((await cssRes2.text()).includes("#1d4ed8"));
   } finally {
     sse.close();
     devProc.kill("SIGTERM");
@@ -408,7 +458,7 @@ async function testFullstackSqliteWebCryptoCookiesAndHmr() {
     "                }",
     "            },",
     "            R::CryptoCheck -> {",
-    "                let sha = CryptoClock::sha256_hex('hanabi-v0.2.0')",
+    "                let sha = CryptoClock::sha256_hex('hanabi-v0.2.1')",
     "                let hmac = CryptoClock::hmac_sha256_hex('key-919', 'message-body')",
     "                let rand16 = CryptoClock::random_hex(16)",
     "                Response::json(200, json_obj([",
@@ -508,7 +558,7 @@ async function testFullstackSqliteWebCryptoCookiesAndHmr() {
     );
 
     const cryptoRes = await (await fetch(`${baseUrl}/crypto/check`)).json();
-    const expectedSha = crypto.createHash("sha256").update("hanabi-v0.2.0").digest("hex");
+    const expectedSha = crypto.createHash("sha256").update("hanabi-v0.2.1").digest("hex");
     const expectedHmac = crypto.createHmac("sha256", "key-919").update("message-body").digest("hex");
     assert.equal(cryptoRes.sha256, expectedSha);
     assert.equal(cryptoRes.hmac, expectedHmac);
@@ -646,7 +696,7 @@ async function testCloudflareWorkerBundle() {
     assert.equal(rMcpInit.status, 200);
     const mcpInitJson = await rMcpInit.json();
     assert.equal(mcpInitJson.result.protocolVersion, "2025-06-18");
-    assert.equal(mcpInitJson.result.serverInfo.version, "0.2.0");
+    assert.equal(mcpInitJson.result.serverInfo.version, "0.2.1");
 
     const rMcpNotif = await worker.fetch(
       new Request("https://hanabi.web.dev/mcp", {
@@ -734,7 +784,7 @@ async function testNodeTargetBundle() {
   assert.equal(res.status, 200);
   const parsed = JSON.parse(res.body);
   assert.equal(parsed.framework, "hanabi");
-  assert.equal(parsed.version, "0.2.0");
+  assert.equal(parsed.version, "0.2.1");
 }
 
 async function testHanabiNewScaffolder() {
@@ -982,6 +1032,88 @@ async function testBrowserDomStatefulHmrAndFocus() {
     assert.equal(inputAfterHmr.selectionEnd, 8, "caret selectionEnd must be preserved");
     assert.equal(prioAfterHmr.textContent, "Priority: 4", "Signal<int> state must survive HMR");
     assert.equal(btnAfterHmr.textContent, "Launch Task HMR v2", "Updated JSX template text must hot-patch");
+
+    // 7b. Verify Full UI HMR (`server-update` SSR HTML + <head>/<title>/<style> morphing + `css-update`)
+    // while preserving the mounted `#island-launchpad` subtree, Signal state, event dispatcher, AND <input> focus/caret!
+    const htmlDocEl = new FakeElement("html");
+    htmlDocEl.setAttribute("lang", "en");
+    const headEl = new FakeElement("head");
+    const titleEl = new FakeElement("title");
+    titleEl.textContent = "Launchpad v1";
+    const styleEl = new FakeElement("style");
+    styleEl.textContent = "body { background: #f6f4ef; }";
+    const linkEl = new FakeElement("link");
+    linkEl.setAttribute("rel", "stylesheet");
+    linkEl.setAttribute("href", "/theme.css");
+    headEl.appendChild(titleEl);
+    headEl.appendChild(styleEl);
+    headEl.appendChild(linkEl);
+
+    const bodyEl = new FakeElement("body");
+    const headerH1 = new FakeElement("h1");
+    headerH1.textContent = "SSR Heading v1";
+    islandRoot.setAttribute("id", "island-launchpad");
+    islandRoot.setAttribute("class", "island-card v1");
+    const scriptEl = new FakeElement("script");
+    scriptEl.setAttribute("type", "module");
+    scriptEl.setAttribute("src", "/assets/client.mjs");
+    bodyEl.appendChild(headerH1);
+    bodyEl.appendChild(islandRoot);
+    bodyEl.appendChild(scriptEl);
+
+    fakeDoc.documentElement = htmlDocEl;
+    fakeDoc.head = headEl;
+    fakeDoc.body = bodyEl;
+    fakeDoc.title = "Launchpad v1";
+
+    const nextSsrHtml = [
+      '<!DOCTYPE html><html lang="ja"><head>',
+      "<title>Launchpad SSR HMR v2</title>",
+      "<style>body { background: #151514; color: #f6f4ef; }</style>",
+      '<link rel="stylesheet" href="/theme.css">',
+      "</head><body>",
+      '<div class="new-banner">Live SSR Banner Added Above Island!</div>',
+      "<h1>SSR Heading Hot-Morphed v2</h1>",
+      '<div id="island-launchpad" class="island-card v2-updated"><p>SSR unhydrated placeholder MUST NOT clobber mounted Island!</p></div>',
+      "<footer>New SSR Footer</footer>",
+      '<script type="module" src="/assets/client.mjs"></script>',
+      "</body></html>",
+    ].join("");
+
+    const morphedOk = globalThis.__hanabi_hmr_apply_server_html(nextSsrHtml);
+    assert.equal(morphedOk, true, "applyHanabiServerHtmlString must succeed");
+
+    // Head & inline <style> hot-morphed in-place (preserving the <style> element identity for CSS transition continuity!)
+    assert.equal(htmlDocEl.getAttribute("lang"), "ja", "<html lang> must hot-sync");
+    assert.equal(fakeDoc.title, "Launchpad SSR HMR v2", "document.title must hot-sync");
+    assert.equal(styleEl.parentNode, headEl, "inline <style> element identity must be preserved");
+    assert.ok(styleEl.textContent.includes("#151514"), "inline <style> CSS rules must hot-update");
+
+    // Outer SSR body siblings inserted/updated around the mounted Island without touching <script> or clobbering the Island!
+    assert.equal(bodyEl.childNodes[0].textContent, "Live SSR Banner Added Above Island!");
+    assert.equal(bodyEl.childNodes[1].textContent, "SSR Heading Hot-Morphed v2");
+    assert.equal(bodyEl.childNodes[2], islandRoot, "mounted Island container identity must survive sibling insertion above it");
+    assert.equal(islandRoot.getAttribute("class"), "island-card v2-updated", "outer SSR class on Island container must sync");
+    assert.equal(islandRoot.getAttribute("data-hanabi-mounted"), "1", "data-hanabi-mounted must stay 1");
+    assert.equal(bodyEl.childNodes[3].textContent, "New SSR Footer");
+    assert.equal(bodyEl.childNodes[4], scriptEl, "existing <script> tag must not be duplicated or re-executed");
+
+    // Mounted Island children, <input> DOM node identity, focus, caret selection, and live Signal dispatcher MUST remain intact!
+    const inputAfterSsrMorph = islandRoot.firstElementChild.childNodes[0].childNodes[0];
+    assert.equal(inputAfterSsrMorph, inputEl, "<input> inside Island must NOT be overwritten by SSR placeholder");
+    assert.equal(fakeDoc.activeElement, inputEl, "focused <input> must stay activeElement across server-update SSR morph");
+    assert.equal(inputAfterSsrMorph.selectionStart, 4, "caret selectionStart must survive server-update SSR morph");
+    assert.equal(inputAfterSsrMorph.selectionEnd, 8, "caret selectionEnd must survive server-update SSR morph");
+
+    // Clicking + inside the Island after SSR morph must still increment Signal<int> 4 -> 5!
+    islandRoot.dispatchBubbling("click", incBtn);
+    const prioAfterClick = islandRoot.firstElementChild.childNodes[0].childNodes[2];
+    assert.equal(prioAfterClick.textContent, "Priority: 5", "Island Signal event delegation must remain live after SSR morph");
+
+    // CSS HMR (`css-update`) must cache-bust matching <link rel="stylesheet"> in-place!
+    const cssUpdatedCount = globalThis.__hanabi_hmr_apply_css({ path: "/theme.css", version: 42 });
+    assert.equal(cssUpdatedCount, 1);
+    assert.equal(linkEl.getAttribute("href"), "/theme.css?__hb_hmr=42");
   } finally {
     delete globalThis.document;
     try { fs.unlinkSync(tmpClient1); } catch (_) {}
@@ -996,4 +1128,4 @@ await testCloudflareWorkerBundle();
 await testNodeTargetBundle();
 await testHanabiNewScaffolder();
 await testBrowserDomStatefulHmrAndFocus();
-logStep("ALL 7 FULLSTACK v0.2.0 E2E SUITES PASSED!");
+logStep("ALL 7 FULLSTACK v0.2.1 E2E SUITES PASSED!");

@@ -1,4 +1,4 @@
-// Self-hosted Hibana v0.4.1 build script for the `hanabi` CLI (`hibana build.hb`).
+// Self-hosted Hibana v0.6.3 build script for the `hanabi` CLI (`hibana build.hb`).
 // Compiles `src/cli/main.hb` into a self-contained zero-dependency executable `dist/hanabi`.
 
 use std -> *
@@ -28,5 +28,5 @@ fn main() {
         out_ints = out_ints.push(exec_bytes[i])
     }
     Build::write_executable('dist/hanabi', out_ints)
-    println(`Built dist/hanabi ({out_ints.len()} bytes, 100% Hibana v0.4.1, 0 external deps)`)
+    println(`Built dist/hanabi ({out_ints.len()} bytes, 100% Hibana v0.6.3, 0 external deps)`)
 }

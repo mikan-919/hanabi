@@ -1,4 +1,4 @@
-// Launchpad fullstack server written 100% in Hibana using `hanabi v0.2.0`.
+// Launchpad fullstack server written 100% in Hibana using `hanabi v0.2.1`.
 
 use std -> *
 use hanabi::jsx -> *
@@ -36,14 +36,14 @@ pub fn handle_launchpad(req: Request) -> Response with TaskRepo {
                         200,
                         DocumentMeta {
                             lang: 'en',
-                            title: 'Launchpad · hanabi v0.2.0 example',
+                            title: 'Launchpad · hanabi v0.2.1 example',
                             description: 'Zero-dependency fullstack task launchpad in Hibana',
                             head_extra: [],
                             scripts: ['/assets/client.mjs'],
                             inline_css: css,
                         },
                         <main class='card'>
-                            <span class='badge'>{txt('hanabi v0.2.0 · Launchpad Example')}</span>
+                            <span class='badge'>{txt('hanabi v0.2.1 · Launchpad Example')}</span>
                             <h1>{txt('Refinement-Proved Mission Queue')}</h1>
                             <ul id='ssr-tasks'>
                                 {tasks.map({ t ->

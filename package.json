@@ -1,6 +1,6 @@
 {
   "name": "hanabi-framework",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Zero-dependency fullstack web + MCP framework (Cloudflare D1 / node:sqlite, WebCrypto signed cookies, OAuth OutboundHttp, Agent Markdown & Streamable HTTP MCP) — written 100% in Hibana",
